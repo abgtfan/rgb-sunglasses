@@ -4,6 +4,7 @@
 #include <animations/hello_v2_module.h>
 #include <animations/input_debug_v2_module.h>
 #include <animations/plasma_v2_module.h>
+#include <animations/proto0_imu_calibration.h>
 #include <animations/wasm_mvp_module.h>
 #include <extensions/wasm_mvp_runtime.h>
 #include <zephyr/ztest.h>
@@ -23,6 +24,17 @@ namespace {
 
 constexpr uint32_t kExpectedCyan = 0x00ffff;
 constexpr uint32_t kExpectedMagenta = 0xff00ff;
+
+ZTEST(wasm_mvp_runtime, test_proto0_imu_calibration_maps_sensor_axes_to_worn_frame) {
+    const auto frame = proto0_imu_calibration::fromSensorAxes(101, 202, 303, 404, 505, 606);
+
+    zassert_equal(frame.accelMilli[0], 303, "sensor Z must map to display normal");
+    zassert_equal(frame.accelMilli[1], 202, "sensor Y must map to display left");
+    zassert_equal(frame.accelMilli[2], 101, "sensor X must map to display up");
+    zassert_equal(frame.gyroMilli[0], 606, "roll gyro must map to display normal");
+    zassert_equal(frame.gyroMilli[1], 505, "pitch gyro must map to display left");
+    zassert_equal(frame.gyroMilli[2], 404, "remaining gyro axis must map to display up");
+}
 
 uint32_t wave8(uint32_t angle) {
     const uint8_t t = angle & 0xffu;
@@ -72,6 +84,40 @@ uint32_t frameHash(const wasm_mvp_runtime::V2TickOutput& output) {
         hash *= 16777619u;
     }
     return hash;
+}
+
+size_t litPixelCount(const wasm_mvp_runtime::V2TickOutput& output) {
+    return static_cast<size_t>(std::count_if(output.pixels.begin(), output.pixels.end(),
+                                             [](uint32_t pixel) { return pixel != 0; }));
+}
+
+size_t litColumnCount(const wasm_mvp_runtime::V2TickOutput& output) {
+    size_t columns = 0;
+    for (size_t x = 0; x < wasm_mvp_runtime::kV2Width; ++x) {
+        bool lit = false;
+        for (size_t y = 0; y < wasm_mvp_runtime::kV2Height; ++y) {
+            lit |= output.pixels[y * wasm_mvp_runtime::kV2Width + x] != 0;
+        }
+        columns += lit ? 1u : 0u;
+    }
+    return columns;
+}
+
+size_t litPixelCountInRow(const wasm_mvp_runtime::V2TickOutput& output, size_t y) {
+    size_t pixels = 0;
+    for (size_t x = 0; x < wasm_mvp_runtime::kV2Width; ++x) {
+        pixels += output.pixels[y * wasm_mvp_runtime::kV2Width + x] != 0 ? 1u : 0u;
+    }
+    return pixels;
+}
+
+int32_t topLitRow(const wasm_mvp_runtime::V2TickOutput& output, size_t x) {
+    for (size_t y = 0; y < wasm_mvp_runtime::kV2Height; ++y) {
+        if (output.pixels[y * wasm_mvp_runtime::kV2Width + x] != 0) {
+            return static_cast<int32_t>(y);
+        }
+    }
+    return static_cast<int32_t>(wasm_mvp_runtime::kV2Height);
 }
 
 template <size_t N>
@@ -445,10 +491,10 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.params[1] = 0x003aa3ff;
     inputs.params[2] = 0x00a8eaff;
     inputs.params[3] = 128;
-    inputs.params[4] = 1000;
-    inputs.params[5] = 1000;
+    inputs.params[4] = 700;
+    inputs.params[5] = 150;
     inputs.params[6] = 0;
-    inputs.accelMilli[1] = 9810;
+    inputs.accelMilli[2] = 9810;
 
     zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
                   wasm_mvp_runtime::Result::Completed);
@@ -484,6 +530,15 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     zassert_true(std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
                             [](uint32_t pixel) { return pixel != 0; }),
                  "Fluid marked a retained black frame as newly published");
+    zassert_equal(litPixelCount(sV2Output), 144u,
+                  "default Fluid volume must occupy exactly 30 percent of the panel");
+    zassert_equal(litPixelCountInRow(sV2Output, wasm_mvp_runtime::kV2Height - 1u),
+                  wasm_mvp_runtime::kV2Width,
+                  "initial Fluid state must be pre-settled across the bottom row");
+    for (size_t x = 0; x < wasm_mvp_runtime::kV2Width; ++x) {
+        zassert_true(topLitRow(sV2Output, x) >= 8,
+                     "initial Fluid column %zu must start in the bottom rows", x);
+    }
     const uint32_t firstHash = frameHash(sV2Output);
     TC_PRINT(
         "fluid v3 128-particle coarse-grid first frame: %u ticks, hash %08x, peak cpu %u us, "
@@ -496,8 +551,68 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     zassert_equal(frameHash(sV2Output), firstHash,
                   "Fluid retained physics tick changed the committed frame");
 
-    inputs.accelMilli[0] = -9810;
-    inputs.accelMilli[1] = 1962;
+    uint32_t settledFrames = 0;
+    while (settledFrames < 48u) {
+        runTick();
+        if (sV2Output.frameCommitted) {
+            zassert_equal(litPixelCount(sV2Output), 144u,
+                          "default Fluid volume drifted after %u settled frames",
+                          settledFrames + 1u);
+            ++settledFrames;
+        }
+    }
+
+    /* A five-degree right tilt has sin(5 deg) ~= 0.087 and cos(5 deg) ~=
+     * 0.996. It should slope the free surface, not drain the volume into the
+     * right wall. */
+    inputs.accelMilli[1] = -855;
+    inputs.accelMilli[2] = 9773;
+    uint32_t shallowTiltFrames = 0;
+    while (shallowTiltFrames < 96u) {
+        runTick();
+        if (sV2Output.frameCommitted) {
+            ++shallowTiltFrames;
+        }
+    }
+    TC_PRINT("fluid v3 five-degree equilibrium: %zu lit columns, %zu lit pixels\n",
+             litColumnCount(sV2Output), litPixelCount(sV2Output));
+    TC_PRINT("fluid v3 five-degree surface:");
+    for (size_t x = 0; x < wasm_mvp_runtime::kV2Width; x += 2u) {
+        TC_PRINT(" %d", topLitRow(sV2Output, x));
+    }
+    TC_PRINT("\n");
+    zassert_true(litColumnCount(sV2Output) >= 30u,
+                 "five-degree tilt collapsed Fluid into too few columns");
+    int32_t leftSurfaceSum = 0;
+    int32_t rightSurfaceSum = 0;
+    int32_t leftSurfaceColumns = 0;
+    int32_t rightSurfaceColumns = 0;
+    for (size_t x = 0; x < 10u; ++x) {
+        const int32_t row = topLitRow(sV2Output, x);
+        if (row < static_cast<int32_t>(wasm_mvp_runtime::kV2Height)) {
+            leftSurfaceSum += row;
+            ++leftSurfaceColumns;
+        }
+    }
+    for (size_t x = wasm_mvp_runtime::kV2Width - 10u; x < wasm_mvp_runtime::kV2Width; ++x) {
+        const int32_t row = topLitRow(sV2Output, x);
+        if (row < static_cast<int32_t>(wasm_mvp_runtime::kV2Height)) {
+            rightSurfaceSum += row;
+            ++rightSurfaceColumns;
+        }
+    }
+    zassert_true(leftSurfaceColumns >= 8 && rightSurfaceColumns >= 8,
+                 "five-degree surface does not reach both panel quarters");
+    const int32_t surfaceDenominator = leftSurfaceColumns * rightSurfaceColumns;
+    const int32_t surfaceRise =
+        leftSurfaceSum * rightSurfaceColumns - rightSurfaceSum * leftSurfaceColumns;
+    zassert_true(surfaceRise >= 2 * surfaceDenominator,
+                 "five-degree surface does not rise toward screen-right");
+    zassert_true(surfaceRise <= 6 * surfaceDenominator,
+                 "five-degree surface is substantially steeper than its input tilt");
+
+    inputs.accelMilli[1] = 9810;
+    inputs.accelMilli[2] = 1962;
     inputs.audioBandQ16[0] = 65535;
     inputs.audioBeatMask = 1;
     uint32_t reactiveTicks = 0;
@@ -521,7 +636,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
 
     zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
                   wasm_mvp_runtime::Result::Completed);
-    inputs.accelMilli = {0, 9810, 0};
+    inputs.accelMilli = {0, 0, 9810};
     inputs.audioBandQ16 = {};
     inputs.audioBeatMask = 0;
     for (uint32_t tick = 0; tick < firstTicks; ++tick) {

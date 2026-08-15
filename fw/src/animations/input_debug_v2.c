@@ -123,11 +123,10 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t dt_ms) {
     const int32_t accel_up = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 2);
     (void)accel_normal;
 
-    /* Physical capture on proto0 establishes that raw +Z points toward the
-     * crown; the board layout places +Y toward the wearer's left and +X normal
-     * to the display. An accelerometer at rest measures proper
-     * acceleration opposite physical gravity. In the front-facing display
-     * frame, down is therefore +accel_up and screen-right is -accel_left. */
+    /* The host calibrates the compute-pack sensor into the RGBX worn-display
+     * frame before entering the guest. An accelerometer at rest measures
+     * proper acceleration opposite physical gravity, so screen-down is
+     * +accel_up and screen-right is -accel_left. */
     const int32_t screen_right = -accel_left;
     const int32_t screen_down = accel_up;
     const int32_t abs_right = iabs(screen_right);

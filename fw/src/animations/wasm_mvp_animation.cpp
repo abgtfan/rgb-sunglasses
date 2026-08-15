@@ -12,6 +12,7 @@
 #endif
 #include <animations/animation_audio_source.h>
 #include <animations/animation_imu_source.h>
+#include <animations/proto0_imu_calibration.h>
 #include <extensions/wasm_mvp_runtime.h>
 #include <zephyr/logging/log.h>
 
@@ -143,8 +144,11 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
      * particles. The coarse 20 by 6 field makes 128 particles dense enough to
      * read as fluid while leaving enough interpreter time for live frames. */
     inputs.params[3] = 128;
-    inputs.params[4] = 1000;
-    inputs.params[5] = 1000;
+    inputs.params[4] = 700;
+    /* Keep motion from audio subordinate to gravity in the default profile.
+     * Color remains fully audio-reactive, and extensions can opt into a
+     * stronger physical response through the beat multiplier. */
+    inputs.params[5] = 150;
     inputs.params[6] = 0;
 #else
     inputs.params[0] = 50;
@@ -154,10 +158,12 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
 #endif
     if (imuSource_ != nullptr) {
         imuSource_->update();
-        inputs.accelMilli = {toMilli(imuSource_->getAccelX()), toMilli(imuSource_->getAccelY()),
-                             toMilli(imuSource_->getAccelZ())};
-        inputs.gyroMilli = {toMilli(imuSource_->getGyroX()), toMilli(imuSource_->getGyroY()),
-                            toMilli(imuSource_->getGyroZ())};
+        const auto calibrated = proto0_imu_calibration::fromSensorAxes(
+            toMilli(imuSource_->getAccelX()), toMilli(imuSource_->getAccelY()),
+            toMilli(imuSource_->getAccelZ()), toMilli(imuSource_->getGyroX()),
+            toMilli(imuSource_->getGyroY()), toMilli(imuSource_->getGyroZ()));
+        inputs.accelMilli = calibrated.accelMilli;
+        inputs.gyroMilli = calibrated.gyroMilli;
     }
     if (audioSource_ != nullptr) {
         audioSource_->update();

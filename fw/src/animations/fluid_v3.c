@@ -31,6 +31,8 @@ rgbx_retain_frame(void);
 #define ELASTICITY 0.35f
 #define GRID_PRESSURE 0.90f
 #define GRID_VISCOSITY 0.65f
+#define RENDER_VOLUME_NUMERATOR 9u
+#define RENDER_VOLUME_DENOMINATOR 32u
 
 enum {
     PHASE_RESET,
@@ -49,10 +51,16 @@ typedef struct {
 
 static Particle particles[MAX_PARTICLES];
 static uint16_t grid_mass[SIM_CELLS];
+static uint16_t grid_column_mass[SIM_W];
+static uint32_t grid_column_weighted_y[SIM_W];
 static float grid_sum_vx[SIM_CELLS];
 static float grid_sum_vy[SIM_CELLS];
 static float grid_velocity_x[SIM_CELLS];
 static float grid_velocity_y[SIM_CELLS];
+static uint8_t render_level[SIM_CELLS];
+static uint8_t render_column_height[SIM_W];
+static uint8_t render_column_center[SIM_W];
+static uint32_t render_column_remainder[SIM_W];
 static uint32_t render_palette[16];
 static float band_previous[4];
 static float band_baseline[4];
@@ -125,9 +133,12 @@ static inline int sim_index(float x, float y) {
 }
 
 static inline uint16_t mass_at(int x, int y) {
-    if (x < 0 || x >= SIM_W || y < 0 || y >= SIM_H) {
-        return 0;
-    }
+    /* The panel edges are solid walls, not zero-density cells. Clamp samples
+     * to the nearest interior cell so the pressure gradient has a no-flux
+     * boundary. Treating the exterior as vacuum makes -grad(density) point
+     * into a wall and traps the fluid there under even a shallow tilt. */
+    x = x < 0 ? 0 : (x >= SIM_W ? SIM_W - 1 : x);
+    y = y < 0 ? 0 : (y >= SIM_H ? SIM_H - 1 : y);
     return grid_mass[y * SIM_W + x];
 }
 
@@ -159,6 +170,10 @@ static void begin_scatter(uint32_t max_step_ms) {
         grid_sum_vx[cell] = 0.0f;
         grid_sum_vy[cell] = 0.0f;
     }
+    for (uint32_t x = 0; x < SIM_W; ++x) {
+        grid_column_mass[x] = 0;
+        grid_column_weighted_y[x] = 0;
+    }
     for (uint32_t band = 0; band < 4u; ++band) {
         cycle_impulse[band] = pending_impulse[band];
         pending_impulse[band] = 0.0f;
@@ -170,9 +185,15 @@ static void begin_scatter(uint32_t max_step_ms) {
 
 static void scatter_particles(uint32_t begin, uint32_t end) {
     for (uint32_t i = begin; i < end; ++i) {
-        const int cell = sim_index(particles[i].x, particles[i].y);
+        const int x = sim_x(particles[i].x);
+        const int y = sim_y(particles[i].y);
+        const int cell = y * SIM_W + x;
         if (grid_mass[cell] != UINT16_MAX) {
             ++grid_mass[cell];
+        }
+        if (grid_column_mass[x] != UINT16_MAX) {
+            ++grid_column_mass[x];
+            grid_column_weighted_y[x] += (uint32_t)y;
         }
         grid_sum_vx[cell] += particles[i].vx;
         grid_sum_vy[cell] += particles[i].vy;
@@ -324,13 +345,86 @@ static void rebuild_render_palette(uint32_t base, uint32_t highlight, uint32_t m
     }
 }
 
+/* Preserve the visual volume of the incompressible guest fluid even when many
+ * particles share one coarse simulation cell. Each column receives a height
+ * proportional to its particle mass, then follows that column's vertical center
+ * of mass. At the default 128 particles this is 36 coarse cells: 144 of 480
+ * physical pixels, exactly 30 percent. */
+static void rebuild_render_levels(void) {
+    for (uint32_t cell = 0; cell < SIM_CELLS; ++cell) {
+        render_level[cell] = 0;
+    }
+    const uint32_t target_cells =
+        u32_clamp((particle_count * RENDER_VOLUME_NUMERATOR + RENDER_VOLUME_DENOMINATOR - 1u) /
+                      RENDER_VOLUME_DENOMINATOR,
+                  1u, SIM_CELLS);
+
+    uint32_t allocated_cells = 0;
+    const uint32_t filtered_total_mass = particle_count * 4u;
+    for (uint32_t x = 0; x < SIM_W; ++x) {
+        const uint32_t left = x == 0u ? 0u : x - 1u;
+        const uint32_t right = x + 1u == SIM_W ? SIM_W - 1u : x + 1u;
+        /* A conservative 1-2-1 reconstruction removes single-cell surface
+         * jumps without inventing a level line. Clamping the edge taps means
+         * every particle contributes total weight four, including at walls. */
+        const uint32_t column_mass = (uint32_t)grid_column_mass[left] +
+                                     (uint32_t)grid_column_mass[x] * 2u +
+                                     (uint32_t)grid_column_mass[right];
+        const uint32_t column_weighted_y = grid_column_weighted_y[left] +
+                                           grid_column_weighted_y[x] * 2u +
+                                           grid_column_weighted_y[right];
+        if (column_mass == 0u) {
+            render_column_height[x] = 0;
+            render_column_center[x] = SIM_H - 1u;
+            render_column_remainder[x] = 0;
+            continue;
+        }
+        const uint32_t scaled_volume = column_mass * target_cells;
+        render_column_height[x] =
+            (uint8_t)u32_clamp(scaled_volume / filtered_total_mass, 0u, SIM_H);
+        render_column_center[x] =
+            (uint8_t)((column_weighted_y + column_mass / 2u) / column_mass);
+        render_column_remainder[x] = scaled_volume % filtered_total_mass;
+        allocated_cells += render_column_height[x];
+    }
+
+    /* Largest remainders distribute the fractional cells without an unbounded
+     * sort. The deficit is less than the 20-column field in the normal profile. */
+    while (allocated_cells < target_cells) {
+        uint32_t best_column = SIM_W;
+        uint32_t best_remainder = 0;
+        for (uint32_t x = 0; x < SIM_W; ++x) {
+            if (render_column_height[x] < SIM_H &&
+                (best_column == SIM_W || render_column_remainder[x] > best_remainder)) {
+                best_column = x;
+                best_remainder = render_column_remainder[x];
+            }
+        }
+        if (best_column == SIM_W || best_remainder == 0u) {
+            break;
+        }
+        ++render_column_height[best_column];
+        render_column_remainder[best_column] = 0;
+        ++allocated_cells;
+    }
+
+    for (uint32_t x = 0; x < SIM_W; ++x) {
+        const uint32_t height = render_column_height[x];
+        if (height == 0u) {
+            continue;
+        }
+        int32_t top = (int32_t)render_column_center[x] - (int32_t)(height / 2u);
+        top = top < 0 ? 0 : top;
+        top = top + (int32_t)height > SIM_H ? SIM_H - (int32_t)height : top;
+        for (uint32_t depth = 0; depth < height; ++depth) {
+            render_level[(uint32_t)(top + (int32_t)depth) * SIM_W + x] =
+                (uint8_t)(5u + ((depth + 1u) * 10u) / height);
+        }
+    }
+}
+
 static inline uint32_t color_cell(int cell_x, int cell_y) {
-    const uint32_t weighted_mass =
-        (uint32_t)mass_at(cell_x, cell_y) * 4u + (uint32_t)mass_at(cell_x - 1, cell_y) +
-        (uint32_t)mass_at(cell_x + 1, cell_y) + (uint32_t)mass_at(cell_x, cell_y - 1) +
-        (uint32_t)mass_at(cell_x, cell_y + 1);
-    const uint32_t level = u32_clamp((weighted_mass * 3u + 4u) / 8u, 0u, 15u);
-    return render_palette[level];
+    return render_palette[render_level[cell_y * SIM_W + cell_x]];
 }
 
 static void emit_frame(uint32_t base, uint32_t highlight, uint32_t music_mix, uint32_t accent,
@@ -388,8 +482,11 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
         }
     }
 
-    const float accel_x = (float)(int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 0);
-    const float accel_y = (float)(int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 1);
+    /* RGBX axes are display-normal, display-left, and display-up. Fluid uses
+     * screen-right and screen-down, so ignore normal acceleration and flip the
+     * horizontal component. */
+    const float accel_x = -(float)(int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 1);
+    const float accel_y = (float)(int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 2);
     const float accel_magnitude = square_root(accel_x * accel_x + accel_y * accel_y);
     if (accel_magnitude >= 500.0f) {
         smooth_gravity_x = smooth_gravity_x * 0.75f + accel_x / accel_magnitude * 0.25f;
@@ -448,6 +545,7 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
         scatter_particles(work_index, end);
         work_index = end;
         if (work_index == particle_count) {
+            rebuild_render_levels();
             work_index = 0;
             phase = PHASE_SOLVE;
         }
