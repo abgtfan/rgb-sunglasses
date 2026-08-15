@@ -20,7 +20,7 @@ export interface FirmwareReleaseInfo {
     /** The firmware `.zip` asset for this board. */
     latestAsset: GitHubAsset | null;
     latestVersion: string;
-    /** Every asset on the release — extension sync needs the bare `.llext` ones. */
+    /** Every asset on the release — extension sync needs the bare `.rgbx` ones. */
     releaseAssets: GitHubAsset[];
     updateCheckError: string;
     /** Version string of the image currently running (slot 0, active). */
@@ -126,7 +126,7 @@ export function useFirmwareReleaseLookup(): FirmwareReleaseInfo {
                 setLatestAsset(asset);
                 setLatestVersion(githubVersion);
                 // Kept whole (not just the board's zip) so the extension check can find
-                // this release's bare .llext assets.
+                // this release's bare .rgbx assets.
                 setReleaseAssets(release.assets);
                 setUpdateCheckState(cmp < 0 ? 'updateAvailable' : 'upToDate');
             } catch (e: unknown) {

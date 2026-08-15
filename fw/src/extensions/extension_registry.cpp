@@ -1,6 +1,5 @@
-#include <storage/fs_util.h>
 #include <extensions/extension_registry.h>
-
+#include <storage/fs_util.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/logging/log.h>
 
@@ -15,7 +14,11 @@ namespace {
 std::array<char[kMaxNameLen], kMaxFiles> sNames = {};
 size_t sCount = 0;
 
-constexpr const char kLlextExtension[] = ".llext";
+#if defined(CONFIG_APP_EXTENSION_RUNTIME_WASM3)
+constexpr const char kExtensionSuffix[] = ".rgbx";
+#else
+constexpr const char kExtensionSuffix[] = ".llext";
+#endif
 }  // namespace
 
 void init() {
@@ -32,7 +35,8 @@ void init() {
     // extension animation IDs and BLE service UUIDs (0x40 + slot), so publishing
     // raw FAT order would bind a user's stored extension ID to a different
     // extension's controls, differently on every boot.
-    const fs_util::CollectResult found = fs_util::collect_names(kDirectory, kLlextExtension, sNames);
+    const fs_util::CollectResult found =
+        fs_util::collect_names(kDirectory, kExtensionSuffix, sNames);
     sCount = found.count;
 
     if (found.rc < 0) {
@@ -40,10 +44,11 @@ void init() {
                 kDirectory, found.rc, sCount);
     }
     if (found.skipped > 0) {
-        LOG_WRN("%s holds %zu more .llext file(s) than the %zu-slot table; keeping the "
-                "alphabetically first %zu — the rest will not appear in `ext list`, the app's "
-                "extension list, or as loaded in a FILE_MGMT LIST",
-                kDirectory, found.skipped, kMaxFiles, sCount);
+        LOG_WRN(
+            "%s holds %zu more extension file(s) than the %zu-slot table; keeping the "
+            "alphabetically first %zu — the rest will not appear in `ext list`, the app's "
+            "extension list, or as loaded in a FILE_MGMT LIST",
+            kDirectory, found.skipped, kMaxFiles, sCount);
     }
 
     LOG_INF("Discovered %zu extension(s) in %s", sCount, kDirectory);
@@ -53,15 +58,15 @@ size_t count() {
     return sCount;
 }
 
-const char *name(size_t index) {
+const char* name(size_t index) {
     if (index >= sCount) {
         return nullptr;
     }
     return sNames[index];
 }
 
-bool full_path(size_t index, char *out, size_t outLen) {
-    const char *fileName = name(index);
+bool full_path(size_t index, char* out, size_t outLen) {
+    const char* fileName = name(index);
     if (!fileName) {
         return false;
     }

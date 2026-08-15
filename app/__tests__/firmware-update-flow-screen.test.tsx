@@ -139,8 +139,8 @@ describe('FirmwareUpdateFlow screen', () => {
                 ...mockRelease.assets,
                 {
                     id: 30,
-                    name: 'plasma.llext',
-                    browser_download_url: 'https://example.com/plasma.llext',
+                    name: 'plasma.rgbx',
+                    browser_download_url: 'https://example.com/plasma.rgbx',
                     size: 10,
                     content_type: 'application/octet-stream',
                     digest: `sha256:${'a'.repeat(64)}`,
@@ -155,8 +155,8 @@ describe('FirmwareUpdateFlow screen', () => {
         fireEvent.press(await findByText('Install'));
 
         // Named with its action, individually toggleable, preselected as an update.
-        expect(await findByText('Update plasma.llext')).toBeTruthy();
-        const row = await findByTestId('extension-picker-item-plasma.llext');
+        expect(await findByText('Update plasma.rgbx')).toBeTruthy();
+        const row = await findByTestId('extension-picker-item-plasma.rgbx');
         expect(row.props.accessibilityState.checked).toBe(true);
         expect(await findByText(/Restarting will apply 1 extension change first/)).toBeTruthy();
         expect(await findByText('Restart and Install')).toBeTruthy();

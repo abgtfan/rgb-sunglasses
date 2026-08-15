@@ -35,23 +35,23 @@ describe('ExtensionManagementScreen', () => {
   const HASH_A = 'a'.repeat(64);
   const HASH_B = 'b'.repeat(64);
 
-  /** mockRelease plus two bare .llext assets, as the real release workflow publishes. */
+  /** mockRelease plus two bare .rgbx assets, as the real release workflow publishes. */
   const releaseWithExtensions: GitHubReleases.GitHubRelease = {
     ...mockRelease,
     assets: [
       ...mockRelease.assets,
       {
         id: 30,
-        name: 'demo_wave.llext',
-        browser_download_url: 'https://example.com/demo_wave.llext',
+        name: 'demo_wave.rgbx',
+        browser_download_url: 'https://example.com/demo_wave.rgbx',
         size: 3216,
         content_type: 'application/octet-stream',
         digest: `sha256:${HASH_A}`,
       },
       {
         id: 31,
-        name: 'plasma.llext',
-        browser_download_url: 'https://example.com/plasma.llext',
+        name: 'plasma.rgbx',
+        browser_download_url: 'https://example.com/plasma.rgbx',
         size: 5024,
         content_type: 'application/octet-stream',
         digest: `sha256:${HASH_A}`,
@@ -59,7 +59,7 @@ describe('ExtensionManagementScreen', () => {
     ],
   };
 
-  /** Bytes the mocked download serves for plasma.llext. */
+  /** Bytes the mocked download serves for plasma.rgbx. */
   const PLASMA_BYTES = Uint8Array.from([1, 2, 3]);
 
   /** releaseWithExtensions, but plasma's digest matches `bytes`. */
@@ -67,7 +67,7 @@ describe('ExtensionManagementScreen', () => {
     return {
       ...releaseWithExtensions,
       assets: releaseWithExtensions.assets.map(a =>
-        a.name === 'plasma.llext' ? { ...a, digest: `sha256:${sha256.hex(bytes)}` } : a
+        a.name === 'plasma.rgbx' ? { ...a, digest: `sha256:${sha256.hex(bytes)}` } : a
       ),
     };
   }
@@ -116,12 +116,12 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A, // matches the release
-        '/NAND:/ext/plasma.llext': HASH_B, // differs
+        '/NAND:/ext/demo_wave.rgbx': HASH_A, // matches the release
+        '/NAND:/ext/plasma.rgbx': HASH_B, // differs
       },
       [
-        { name: 'demo_wave.llext', onDisk: true, loaded: true },
-        { name: 'plasma.llext', onDisk: true, loaded: true },
+        { name: 'demo_wave.rgbx', onDisk: true, loaded: true },
+        { name: 'plasma.rgbx', onDisk: true, loaded: true },
       ]
     );
 
@@ -129,40 +129,40 @@ describe('ExtensionManagementScreen', () => {
       <ExtensionManagementScreen />
     );
 
-    expect(await findByText('demo_wave.llext')).toBeTruthy();
+    expect(await findByText('demo_wave.rgbx')).toBeTruthy();
     expect(await findByText('Installed · up to date')).toBeTruthy();
-    expect(await findByText('plasma.llext')).toBeTruthy();
+    expect(await findByText('plasma.rgbx')).toBeTruthy();
     expect(await findByText('Update available')).toBeTruthy();
-    expect(await findByTestId('ext-mgmt-install-plasma.llext')).toBeTruthy();
+    expect(await findByTestId('ext-mgmt-install-plasma.rgbx')).toBeTruthy();
     // Up to date offers no install action.
-    expect(queryByTestId('ext-mgmt-install-demo_wave.llext')).toBeNull();
+    expect(queryByTestId('ext-mgmt-install-demo_wave.rgbx')).toBeNull();
     expect(await findByText('Everything on your sunglasses comes from this release.')).toBeTruthy();
   });
 
   it('names and highlights device files the release does not ship', async () => {
-    // The whole point of FILE_MGMT LIST: hello.llext is finally visible and
+    // The whole point of FILE_MGMT LIST: hello.rgbx is finally visible and
     // removable over BLE instead of a nameless count.
     mockBluetooth(defaultSelectedDevice);
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
       [
-        { name: 'demo_wave.llext', onDisk: true, loaded: true },
-        { name: 'plasma.llext', onDisk: true, loaded: true },
-        { name: 'hello.llext', onDisk: true, loaded: true, displayName: 'Hello Extension' },
+        { name: 'demo_wave.rgbx', onDisk: true, loaded: true },
+        { name: 'plasma.rgbx', onDisk: true, loaded: true },
+        { name: 'hello.rgbx', onDisk: true, loaded: true, displayName: 'Hello Extension' },
       ]
     );
 
     const { findByText, findByTestId } = renderWithMcuMgr(<ExtensionManagementScreen />);
 
-    expect(await findByTestId('ext-mgmt-unmanaged-hello.llext')).toBeTruthy();
-    expect(await findByText('hello.llext')).toBeTruthy();
+    expect(await findByTestId('ext-mgmt-unmanaged-hello.rgbx')).toBeTruthy();
+    expect(await findByText('hello.rgbx')).toBeTruthy();
     expect(await findByText('Hello Extension')).toBeTruthy();
     expect(await findByText('Not part of this release')).toBeTruthy();
-    expect(await findByTestId('ext-mgmt-remove-hello.llext')).toBeTruthy();
+    expect(await findByTestId('ext-mgmt-remove-hello.rgbx')).toBeTruthy();
   });
 
   it('renders the boot-scoped divergent states from LIST flags', async () => {
@@ -170,16 +170,16 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
       [
-        { name: 'demo_wave.llext', onDisk: true, loaded: true },
-        { name: 'plasma.llext', onDisk: true, loaded: true },
+        { name: 'demo_wave.rgbx', onDisk: true, loaded: true },
+        { name: 'plasma.rgbx', onDisk: true, loaded: true },
         // Uploaded since boot: on disk, no slot yet.
-        { name: 'fresh.llext', onDisk: true, loaded: false },
+        { name: 'fresh.rgbx', onDisk: true, loaded: false },
         // Deleted since boot: slot ghost, persistent until restart.
-        { name: 'gone.llext', onDisk: false, loaded: true, retired: true },
+        { name: 'gone.rgbx', onDisk: false, loaded: true, retired: true },
       ]
     );
 
@@ -188,7 +188,7 @@ describe('ExtensionManagementScreen', () => {
     expect(await findByText('Takes effect after restart')).toBeTruthy();
     expect(await findByText('Removed — restart to free the slot')).toBeTruthy();
     // A ghost has no file to delete, so no Remove button.
-    await waitFor(() => expect(queryByTestId('ext-mgmt-remove-gone.llext')).toBeNull());
+    await waitFor(() => expect(queryByTestId('ext-mgmt-remove-gone.rgbx')).toBeNull());
   });
 
   it('removes a file after the destructive confirm and offers a restart', async () => {
@@ -196,21 +196,21 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     const spies = mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
       [
-        { name: 'demo_wave.llext', onDisk: true, loaded: true },
-        { name: 'plasma.llext', onDisk: true, loaded: true },
-        { name: 'hello.llext', onDisk: true, loaded: true },
+        { name: 'demo_wave.rgbx', onDisk: true, loaded: true },
+        { name: 'plasma.rgbx', onDisk: true, loaded: true },
+        { name: 'hello.rgbx', onDisk: true, loaded: true },
       ]
     );
     const alert = autoConfirmRemove();
 
     const { findByTestId } = renderWithMcuMgr(<ExtensionManagementScreen />);
-    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.llext'));
+    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.rgbx'));
 
-    await waitFor(() => expect(spies.deleteDeviceFile).toHaveBeenCalledWith('hello.llext', 'ext'));
+    await waitFor(() => expect(spies.deleteDeviceFile).toHaveBeenCalledWith('hello.rgbx', 'ext'));
     expect(alert).toHaveBeenCalled();
     // Extension changes are boot-scoped, so a successful mutation surfaces the
     // restart offer, driven by the OS-group reset.
@@ -224,17 +224,17 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     const spies = mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
-      [{ name: 'hello.llext', onDisk: true, loaded: true }]
+      [{ name: 'hello.rgbx', onDisk: true, loaded: true }]
     );
     jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
       buttons?.find(b => b.style === 'cancel')?.onPress?.();
     });
 
     const { findByTestId, queryByTestId } = renderWithMcuMgr(<ExtensionManagementScreen />);
-    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.llext'));
+    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.rgbx'));
 
     await waitFor(() => expect(spies.deleteDeviceFile).not.toHaveBeenCalled());
     expect(queryByTestId('ext-mgmt-restart')).toBeNull();
@@ -245,18 +245,18 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseServing(PLASMA_BYTES) });
     const spies = mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_B, // also outdated — must NOT be uploaded
-        '/NAND:/ext/plasma.llext': null, // absent
+        '/NAND:/ext/demo_wave.rgbx': HASH_B, // also outdated — must NOT be uploaded
+        '/NAND:/ext/plasma.rgbx': null, // absent
       },
-      [{ name: 'demo_wave.llext', onDisk: true, loaded: true }]
+      [{ name: 'demo_wave.rgbx', onDisk: true, loaded: true }]
     );
     mockDownload(PLASMA_BYTES);
 
     const { findByTestId } = renderWithMcuMgr(<ExtensionManagementScreen />);
-    fireEvent.press(await findByTestId('ext-mgmt-install-plasma.llext'));
+    fireEvent.press(await findByTestId('ext-mgmt-install-plasma.rgbx'));
 
     await waitFor(() => expect(spies.uploadFile).toHaveBeenCalledTimes(1));
-    expect(spies.uploadFile.mock.calls[0][0]).toBe('/NAND:/ext/plasma.llext');
+    expect(spies.uploadFile.mock.calls[0][0]).toBe('/NAND:/ext/plasma.rgbx');
   });
 
   it('hides list/remove but keeps per-row install on firmware without the group', async () => {
@@ -264,8 +264,8 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': null,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': null,
       },
       'unsupported'
     );
@@ -275,10 +275,10 @@ describe('ExtensionManagementScreen', () => {
     );
 
     // The release section still works: install is plain fs_mgmt upload.
-    expect(await findByTestId('ext-mgmt-install-plasma.llext')).toBeTruthy();
+    expect(await findByTestId('ext-mgmt-install-plasma.rgbx')).toBeTruthy();
     // No unmanaged section, no remove buttons, and an explanation instead.
     expect(queryByTestId('ext-mgmt-unmanaged')).toBeNull();
-    expect(queryByTestId('ext-mgmt-remove-demo_wave.llext')).toBeNull();
+    expect(queryByTestId('ext-mgmt-remove-demo_wave.rgbx')).toBeNull();
     expect(
       await findByText(/cannot list or remove extension files over Bluetooth/)
     ).toBeTruthy();
@@ -306,7 +306,7 @@ describe('ExtensionManagementScreen', () => {
     );
 
     expect(await findByText(/SMP request timeout/)).toBeTruthy();
-    expect(await findByTestId('ext-mgmt-install-plasma.llext')).toBeTruthy();
+    expect(await findByTestId('ext-mgmt-install-plasma.rgbx')).toBeTruthy();
     // The unmanaged section is unknowable without LIST — hidden, not empty.
     expect(queryByTestId('ext-mgmt-unmanaged')).toBeNull();
   });
@@ -321,8 +321,8 @@ describe('ExtensionManagementScreen', () => {
       },
     });
     mockExtensionClient({}, [
-      { name: 'demo_wave.llext', onDisk: true, loaded: true },
-      { name: 'plasma.llext', onDisk: true, loaded: true },
+      { name: 'demo_wave.rgbx', onDisk: true, loaded: true },
+      { name: 'plasma.rgbx', onDisk: true, loaded: true },
     ]);
 
     const { findByText, queryByTestId } = renderWithMcuMgr(<ExtensionManagementScreen />);
@@ -330,8 +330,8 @@ describe('ExtensionManagementScreen', () => {
     expect(
       await findByText(/files on your sunglasses cannot be compared against an unknown release/)
     ).toBeTruthy();
-    expect(queryByTestId('ext-mgmt-unmanaged-demo_wave.llext')).toBeNull();
-    expect(queryByTestId('ext-mgmt-remove-demo_wave.llext')).toBeNull();
+    expect(queryByTestId('ext-mgmt-unmanaged-demo_wave.rgbx')).toBeNull();
+    expect(queryByTestId('ext-mgmt-remove-demo_wave.rgbx')).toBeNull();
   });
 
   it('does not claim the release ships nothing when the check itself failed', async () => {
@@ -358,10 +358,10 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     const spies = mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
-      [{ name: 'hello.llext', onDisk: true, loaded: true }]
+      [{ name: 'hello.rgbx', onDisk: true, loaded: true }]
     );
     spies.deleteDeviceFile.mockImplementation(async () => {
       throw new Error('SMP request timeout after 30000ms');
@@ -369,7 +369,7 @@ describe('ExtensionManagementScreen', () => {
     autoConfirmRemove();
 
     const { findByTestId, findByText } = renderWithMcuMgr(<ExtensionManagementScreen />);
-    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.llext'));
+    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.rgbx'));
 
     // The refresh that follows a failure must not blank the message.
     expect(await findByText(/SMP request timeout after 30000ms/)).toBeTruthy();
@@ -382,14 +382,14 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     const spies = mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
-      [{ name: 'hello.llext', onDisk: true, loaded: true }]
+      [{ name: 'hello.rgbx', onDisk: true, loaded: true }]
     );
     spies.deleteDeviceFile.mockImplementation(async () => {
       throw new McuMgrModule.SmpCommandError(
-        'Delete hello.llext error: group=64, rc=3',
+        'Delete hello.rgbx error: group=64, rc=3',
         McuMgrModule.FileMgmtError.NOT_FOUND,
         McuMgrModule.SmpGroup.FILE_MGMT
       );
@@ -397,7 +397,7 @@ describe('ExtensionManagementScreen', () => {
     autoConfirmRemove();
 
     const { findByTestId } = renderWithMcuMgr(<ExtensionManagementScreen />);
-    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.llext'));
+    fireEvent.press(await findByTestId('ext-mgmt-remove-hello.rgbx'));
 
     expect(await findByTestId('ext-mgmt-restart')).toBeTruthy();
   });
@@ -417,8 +417,8 @@ describe('ExtensionManagementScreen', () => {
     mockGitHub({ fetchLatestFirmwareRelease: async () => releaseWithExtensions });
     const spies = mockExtensionClient(
       {
-        '/NAND:/ext/demo_wave.llext': HASH_A,
-        '/NAND:/ext/plasma.llext': HASH_A,
+        '/NAND:/ext/demo_wave.rgbx': HASH_A,
+        '/NAND:/ext/plasma.rgbx': HASH_A,
       },
       []
     );

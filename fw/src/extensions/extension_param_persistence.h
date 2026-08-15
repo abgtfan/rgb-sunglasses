@@ -36,7 +36,7 @@ struct Blob {
     /** Order-sensitive fingerprint of the manifest's parameter shape (count +
      * each param's type and name) at save time. apply_blob() discards the blob
      * if this doesn't match the current manifest, so a blob written by a prior
-     * .llext version that inserted/removed/reordered/retyped params is never
+     * extension version that inserted/removed/reordered/retyped params is never
      * applied positionally to the wrong parameters (see manifest_fingerprint()). */
     uint32_t manifestFingerprint;
     uint32_t paramValues[RGBX_MAX_PARAMS];

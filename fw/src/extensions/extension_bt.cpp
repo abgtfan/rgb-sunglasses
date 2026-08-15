@@ -42,10 +42,14 @@ static_assert(extension_metadata_blob::kVersion == kMetadataBlobVersion,
 namespace {
 
 using extension_host::kMaxExtensions;
+using extension_host::kMaxRuntimeParams;
+
+static_assert(kMaxRuntimeParams <= RGBX_MAX_PARAMS,
+              "runtime parameter capacity must fit the RGBX ABI metadata bound");
 
 /* Characteristics per service: Animation Name + Is Active + Include in Shuffle
  * (issue #243) + params. */
-constexpr size_t kMaxChars = 3 + RGBX_MAX_PARAMS;
+constexpr size_t kMaxChars = 3 + kMaxRuntimeParams;
 /* Attrs per characteristic: declaration + value + CUD + CPF; +2 for CCCs, of
  * which only ONE is used now — Is Active is the sole notifying characteristic
  * here since Include in Shuffle lost its CCC to the Android
@@ -76,12 +80,12 @@ struct BtSlot {
     bool registered = false;
     uint8_t isActive = 0;
     bt_uuid_128 svcUuid = {};
-    bt_uuid_128 paramUuids[RGBX_MAX_PARAMS] = {};
+    bt_uuid_128 paramUuids[kMaxRuntimeParams] = {};
     bt_gatt_chrc chrcs[kMaxChars] = {};
-    ParamCtx paramCtx[RGBX_MAX_PARAMS] = {};
+    ParamCtx paramCtx[kMaxRuntimeParams] = {};
     bt_gatt_attr attrs[kMaxAttrs] = {};
     bt_gatt_ccc_managed_user_data isActiveCcc = {};
-    const bt_gatt_attr *isActiveValueAttr = nullptr;  // notify target
+    const bt_gatt_attr* isActiveValueAttr = nullptr;  // notify target
     bt_gatt_service svc = {};
 #if defined(CONFIG_APP_BT_METADATA_CHARACTERISTIC)
     /* Bulk metadata blob (issue #90), built once per extension_bt_register()
@@ -104,10 +108,9 @@ BtSlot sBtSlots[kMaxExtensions];
  * toggle write didn't take (PR #89 review finding 3) — in that case the
  * value hasn't changed but the app must still hear "you are off". No
  * subscribers is fine; bt_gatt_notify's error is ignored. */
-void push_is_active(BtSlot *bs) {
+void push_is_active(BtSlot* bs) {
     if (bs->registered && bs->isActiveValueAttr != nullptr) {
-        (void)bt_gatt_notify(nullptr, bs->isActiveValueAttr, &bs->isActive,
-                             sizeof(bs->isActive));
+        (void)bt_gatt_notify(nullptr, bs->isActiveValueAttr, &bs->isActive, sizeof(bs->isActive));
     }
 }
 
@@ -116,27 +119,27 @@ void push_is_active(BtSlot *bs) {
  * (issue #188) - these runtime-built services bypass bt_service_cpp.h's
  * funnels, so they carry their own calls. */
 
-ssize_t read_name(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf, uint16_t len,
+ssize_t read_name(struct bt_conn* conn, const struct bt_gatt_attr* attr, void* buf, uint16_t len,
                   uint16_t offset) {
     bt_conn_activity_note();
-    const auto *bs = static_cast<const BtSlot *>(attr->user_data);
-    const char *name = extension_host::name(bs->slot);
+    const auto* bs = static_cast<const BtSlot*>(attr->user_data);
+    const char* name = extension_host::name(bs->slot);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, name, strlen(name));
 }
 
-ssize_t read_is_active(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+ssize_t read_is_active(struct bt_conn* conn, const struct bt_gatt_attr* attr, void* buf,
                        uint16_t len, uint16_t offset) {
     bt_conn_activity_note();
-    const auto *bs = static_cast<const BtSlot *>(attr->user_data);
+    const auto* bs = static_cast<const BtSlot*>(attr->user_data);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &bs->isActive, sizeof(bs->isActive));
 }
 
 /* Include in Shuffle (issue #243): the value lives host-side (extension_host's Slot,
  * where it persists) rather than mirrored here like isActive — read it through. */
-ssize_t read_shuffle_include(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+ssize_t read_shuffle_include(struct bt_conn* conn, const struct bt_gatt_attr* attr, void* buf,
                              uint16_t len, uint16_t offset) {
     bt_conn_activity_note();
-    const auto *bs = static_cast<const BtSlot *>(attr->user_data);
+    const auto* bs = static_cast<const BtSlot*>(attr->user_data);
     const uint8_t value = extension_host::shuffleIncluded(bs->slot) ? 1 : 0;
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &value, sizeof(value));
 }
@@ -146,22 +149,22 @@ ssize_t read_shuffle_include(struct bt_conn *conn, const struct bt_gatt_attr *at
  * app already knows the value. (The characteristic is not notifiable at all since the
  * Android registration-budget fix; a rare shell-side `ext shuffle` change is picked up
  * by the app's next read.) */
-ssize_t write_shuffle_include(struct bt_conn *, const struct bt_gatt_attr *attr, const void *buf,
+ssize_t write_shuffle_include(struct bt_conn*, const struct bt_gatt_attr* attr, const void* buf,
                               uint16_t len, uint16_t offset, uint8_t) {
     bt_conn_activity_note();
     if (offset != 0 || len != 1) {
         return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
     }
-    auto *bs = static_cast<BtSlot *>(attr->user_data);
-    extension_host::setShuffleInclude(bs->slot, *static_cast<const uint8_t *>(buf) != 0);
+    auto* bs = static_cast<BtSlot*>(attr->user_data);
+    extension_host::setShuffleInclude(bs->slot, *static_cast<const uint8_t*>(buf) != 0);
     return len;
 }
 
 #if defined(CONFIG_APP_BT_METADATA_CHARACTERISTIC)
-ssize_t read_metadata(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+ssize_t read_metadata(struct bt_conn* conn, const struct bt_gatt_attr* attr, void* buf,
                       uint16_t len, uint16_t offset) {
     bt_conn_activity_note();
-    const auto *bs = static_cast<const BtSlot *>(attr->user_data);
+    const auto* bs = static_cast<const BtSlot*>(attr->user_data);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, bs->metadataBlob, bs->metadataBlobPos);
 }
 #endif
@@ -178,14 +181,14 @@ ssize_t read_metadata(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
  *  - a sandbox that dies later (the load is deferred to the first tick)
  *    is reported by the fault path's Is Active = false notification.
  * Only `ext select` (deliberate developer action) resets a faulted slot. */
-ssize_t write_is_active(struct bt_conn *, const struct bt_gatt_attr *attr, const void *buf,
+ssize_t write_is_active(struct bt_conn*, const struct bt_gatt_attr* attr, const void* buf,
                         uint16_t len, uint16_t offset, uint8_t) {
     bt_conn_activity_note();
     if (offset != 0 || len != 1) {
         return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
     }
-    auto *bs = static_cast<BtSlot *>(attr->user_data);
-    const bool active = *static_cast<const uint8_t *>(buf) != 0;
+    auto* bs = static_cast<BtSlot*>(attr->user_data);
+    const bool active = *static_cast<const uint8_t*>(buf) != 0;
     const Animation id = extension_host::animationId(bs->slot);
     if (active) {
         /* Retired (file deleted this boot) is rejected like faulted: the slot's
@@ -212,11 +215,11 @@ ssize_t write_is_active(struct bt_conn *, const struct bt_gatt_attr *attr, const
  * conventions of the equivalent built-in characteristic types
  * (bt_gatt_traits.h / bt_service_cpp.h): BOOL = 1 byte, STRING = UTF-8 up to
  * RGBX_PARAM_STRING_MAX-1 bytes with a forced NUL, UINT32/COLOR = 4-byte LE. */
-ssize_t read_param(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf, uint16_t len,
+ssize_t read_param(struct bt_conn* conn, const struct bt_gatt_attr* attr, void* buf, uint16_t len,
                    uint16_t offset) {
     bt_conn_activity_note();
-    const auto *ctx = static_cast<const ParamCtx *>(attr->user_data);
-    const extension_host::ParamInfo *info = extension_host::paramInfo(ctx->slot, ctx->index);
+    const auto* ctx = static_cast<const ParamCtx*>(attr->user_data);
+    const extension_host::ParamInfo* info = extension_host::paramInfo(ctx->slot, ctx->index);
     if (info == nullptr) {
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
     }
@@ -226,7 +229,7 @@ ssize_t read_param(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *
             return bt_gatt_attr_read(conn, attr, buf, len, offset, &value, sizeof(value));
         }
         case RGBX_PARAM_STRING: {
-            const char *value = extension_host::paramString(ctx->slot, ctx->index);
+            const char* value = extension_host::paramString(ctx->slot, ctx->index);
             return bt_gatt_attr_read(conn, attr, buf, len, offset, value, strlen(value));
         }
         default: {
@@ -236,11 +239,11 @@ ssize_t read_param(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *
     }
 }
 
-ssize_t write_param(struct bt_conn *, const struct bt_gatt_attr *attr, const void *buf,
-                    uint16_t len, uint16_t offset, uint8_t flags) {
+ssize_t write_param(struct bt_conn*, const struct bt_gatt_attr* attr, const void* buf, uint16_t len,
+                    uint16_t offset, uint8_t flags) {
     bt_conn_activity_note();
-    const auto *ctx = static_cast<const ParamCtx *>(attr->user_data);
-    const extension_host::ParamInfo *info = extension_host::paramInfo(ctx->slot, ctx->index);
+    const auto* ctx = static_cast<const ParamCtx*>(attr->user_data);
+    const extension_host::ParamInfo* info = extension_host::paramInfo(ctx->slot, ctx->index);
     if (info == nullptr) {
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
     }
@@ -250,7 +253,7 @@ ssize_t write_param(struct bt_conn *, const struct bt_gatt_attr *attr, const voi
                 return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
             }
             extension_host::setParamValue(ctx->slot, ctx->index,
-                                          *static_cast<const uint8_t *>(buf) ? 1 : 0);
+                                          *static_cast<const uint8_t*>(buf) ? 1 : 0);
             return len;
         }
         case RGBX_PARAM_STRING: {
@@ -284,11 +287,11 @@ ssize_t write_param(struct bt_conn *, const struct bt_gatt_attr *attr, const voi
 /* Appends one characteristic (declaration + value + CUD + CPF) to bs->attrs,
  * mirroring BtGattServer's per-characteristic layout. `cud` and `cpf` must
  * point at storage that outlives the service (static pools / host copies). */
-size_t append_characteristic(BtSlot *bs, size_t attrIdx, size_t chrcIdx, const bt_uuid *uuid,
+size_t append_characteristic(BtSlot* bs, size_t attrIdx, size_t chrcIdx, const bt_uuid* uuid,
                              bool writable, bt_gatt_attr_read_func_t read,
-                             bt_gatt_attr_write_func_t write, void *userData, const char *cud,
-                             const bt_gatt_cpf *cpf) {
-    bt_gatt_chrc *chrc = &bs->chrcs[chrcIdx];
+                             bt_gatt_attr_write_func_t write, void* userData, const char* cud,
+                             const bt_gatt_cpf* cpf) {
+    bt_gatt_chrc* chrc = &bs->chrcs[chrcIdx];
     chrc->uuid = uuid;
     chrc->value_handle = 0;
     chrc->properties = BT_GATT_CHRC_READ | (writable ? BT_GATT_CHRC_WRITE : 0);
@@ -317,7 +320,7 @@ size_t append_characteristic(BtSlot *bs, size_t attrIdx, size_t chrcIdx, const b
         .uuid = BT_UUID_GATT_CUD,
         .read = bt_gatt_attr_read_cud,
         .write = nullptr,
-        .user_data = const_cast<char *>(cud),
+        .user_data = const_cast<char*>(cud),
         .handle = 0,
         .perm = BT_GATT_PERM_READ,
     };
@@ -325,7 +328,7 @@ size_t append_characteristic(BtSlot *bs, size_t attrIdx, size_t chrcIdx, const b
         .uuid = BT_UUID_GATT_CPF,
         .read = bt_gatt_attr_read_cpf,
         .write = nullptr,
-        .user_data = const_cast<bt_gatt_cpf *>(cpf),
+        .user_data = const_cast<bt_gatt_cpf*>(cpf),
         .handle = 0,
         .perm = BT_GATT_PERM_READ,
     };
@@ -352,7 +355,7 @@ size_t append_characteristic(BtSlot *bs, size_t attrIdx, size_t chrcIdx, const b
  * review finding 7). */
 template <size_t N>
 void is_active_setter(bool active) {
-    BtSlot *bs = &sBtSlots[N];
+    BtSlot* bs = &sBtSlots[N];
     const uint8_t value = active ? 1 : 0;
     if (bs->isActive != value) {
         bs->isActive = value;
@@ -366,7 +369,8 @@ constexpr std::array<AnimationIsActiveSetter, sizeof...(I)> make_is_active_sette
     return {{is_active_setter<I>...}};
 }
 
-constexpr auto kIsActiveSetters = make_is_active_setters(std::make_index_sequence<kMaxExtensions>{});
+constexpr auto kIsActiveSetters =
+    make_is_active_setters(std::make_index_sequence<kMaxExtensions>{});
 
 }  // namespace
 
@@ -374,9 +378,14 @@ int extension_bt_register(size_t slot) {
     if (slot >= kMaxExtensions || !extension_host::isLoaded(slot)) {
         return -EINVAL;
     }
-    BtSlot *bs = &sBtSlots[slot];
+    BtSlot* bs = &sBtSlots[slot];
     if (bs->registered) {
         return 0;
+    }
+    if (extension_host::paramCount(slot) > kMaxRuntimeParams) {
+        LOG_ERR("extension slot %zu has %zu params; runtime limit is %zu", slot,
+                extension_host::paramCount(slot), kMaxRuntimeParams);
+        return -E2BIG;
     }
     bs->slot = slot;
 
@@ -413,10 +422,9 @@ int extension_bt_register(size_t slot) {
 
     /* Animation Name — same fixed UUID as every built-in animation service,
      * so the app identifies it the same way. */
-    attrIdx = append_characteristic(bs, attrIdx, chrcIdx++,
-                                    reinterpret_cast<const bt_uuid *>(&kAnimationNameCharacteristicUuid),
-                                    /*writable=*/false, read_name, nullptr, bs, "Animation Name",
-                                    &kCpfUtf8);
+    attrIdx = append_characteristic(
+        bs, attrIdx, chrcIdx++, reinterpret_cast<const bt_uuid*>(&kAnimationNameCharacteristicUuid),
+        /*writable=*/false, read_name, nullptr, bs, "Animation Name", &kCpfUtf8);
 
     /* Is Active — fixed UUID, read/write/notify, drives activation. The
      * notify path lets the firmware push Is Active = false when a sandbox
@@ -429,7 +437,7 @@ int extension_bt_register(size_t slot) {
      * BtGattCharacteristicCommon's attribute order. */
     const size_t isActiveChrc = chrcIdx;
     attrIdx = append_characteristic(
-        bs, attrIdx, chrcIdx++, reinterpret_cast<const bt_uuid *>(&kIsActiveCharacteristicUuid),
+        bs, attrIdx, chrcIdx++, reinterpret_cast<const bt_uuid*>(&kIsActiveCharacteristicUuid),
         /*writable=*/true, read_is_active, write_is_active, bs, "Is Active", &kCpfBool);
     bs->chrcs[isActiveChrc].properties |= BT_GATT_CHRC_NOTIFY;
     bs->isActiveValueAttr = &bs->attrs[attrIdx - 3];  // value attr of the 4 just appended
@@ -452,26 +460,27 @@ int extension_bt_register(size_t slot) {
      * Positioned with the other fixed-UUID standard characteristics (Name, Is Active)
      * BEFORE the param loop — unlike the built-in adapters, which append it last under
      * the append-only rule. That rule protects bonded phones' cached handles in STATIC
-     * tables; these runtime tables' handles already shift with the installed .llext
+     * tables; these runtime tables' handles already shift with the installed extension
      * file set, param characteristic UUIDs are derived from each param's manifest
      * index (p + 1 below), never from table position, and the app addresses
      * everything by UUID + the metadata blob (fed in handle order by
      * append_characteristic), so mid-table position is safe here. */
-    attrIdx = append_characteristic(
-        bs, attrIdx, chrcIdx++,
-        reinterpret_cast<const bt_uuid *>(&kShuffleIncludeCharacteristicUuid),
-        /*writable=*/true, read_shuffle_include, write_shuffle_include, bs, "Include in Shuffle",
-        &kCpfBool);
+    attrIdx =
+        append_characteristic(bs, attrIdx, chrcIdx++,
+                              reinterpret_cast<const bt_uuid*>(&kShuffleIncludeCharacteristicUuid),
+                              /*writable=*/true, read_shuffle_include, write_shuffle_include, bs,
+                              "Include in Shuffle", &kCpfBool);
 
     /* One characteristic per manifest parameter, auto-UUID'd with the same
      * compose scheme BtGattServer uses (characteristic id in the UUID's low
      * bytes; ids start at 1 to keep 0 == the service UUID itself). */
     const size_t nParams = extension_host::paramCount(slot);
     for (size_t p = 0; p < nParams; p++) {
-        const extension_host::ParamInfo *info = extension_host::paramInfo(slot, p);
-        bs->paramUuids[p] = composeAutoCharacteristicUuid(bs->svcUuid, static_cast<uint16_t>(p + 1));
+        const extension_host::ParamInfo* info = extension_host::paramInfo(slot, p);
+        bs->paramUuids[p] =
+            composeAutoCharacteristicUuid(bs->svcUuid, static_cast<uint16_t>(p + 1));
         bs->paramCtx[p] = {static_cast<uint8_t>(slot), static_cast<uint8_t>(p)};
-        const bt_gatt_cpf *cpf;
+        const bt_gatt_cpf* cpf;
         switch (info->type) {
             case RGBX_PARAM_COLOR:
                 cpf = &kCpfColor;
@@ -486,10 +495,9 @@ int extension_bt_register(size_t slot) {
                 cpf = &kCpfUint32;
                 break;
         }
-        attrIdx = append_characteristic(bs, attrIdx, chrcIdx++,
-                                        reinterpret_cast<const bt_uuid *>(&bs->paramUuids[p]),
-                                        /*writable=*/true, read_param, write_param,
-                                        &bs->paramCtx[p], info->name, cpf);
+        attrIdx = append_characteristic(
+            bs, attrIdx, chrcIdx++, reinterpret_cast<const bt_uuid*>(&bs->paramUuids[p]),
+            /*writable=*/true, read_param, write_param, &bs->paramCtx[p], info->name, cpf);
     }
 
     /* Bulk metadata characteristic (issue #90): appended AFTER every other
@@ -498,8 +506,8 @@ int extension_bt_register(size_t slot) {
      * the same fixed UUID/version as the compile-time mechanism so the
      * app's existing lookup finds it with zero app-side changes. */
 #if defined(CONFIG_APP_BT_METADATA_CHARACTERISTIC)
-    bs->metadataBlobPos =
-        extension_metadata_blob::finish(bs->metadataBlob, bs->metadataBlobPos, bs->metadataEntryCount);
+    bs->metadataBlobPos = extension_metadata_blob::finish(bs->metadataBlob, bs->metadataBlobPos,
+                                                          bs->metadataEntryCount);
 
     bs->metadataChrc.uuid = &kMetadataCharacteristicUuid.uuid;
     bs->metadataChrc.value_handle = 0;
@@ -533,8 +541,8 @@ int extension_bt_register(size_t slot) {
     }
     bs->registered = true;
 
-    LOG_INF("registered BLE service for extension '%s' (%zu attrs)",
-            extension_host::name(slot), attrIdx);
+    LOG_INF("registered BLE service for extension '%s' (%zu attrs)", extension_host::name(slot),
+            attrIdx);
     return 0;
 }
 
@@ -557,7 +565,7 @@ void extension_bt_unregister(size_t slot) {
     if (slot >= kMaxExtensions) {
         return;
     }
-    BtSlot *bs = &sBtSlots[slot];
+    BtSlot* bs = &sBtSlots[slot];
     if (!bs->registered) {
         return;
     }

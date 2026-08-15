@@ -4,7 +4,7 @@
  * @file
  * @brief Fences MCUmgr's file-management group to the extension directory.
  *
- * The companion app syncs .llext files during an OTA firmware update: it asks
+ * The companion app syncs the selected runtime's extension packages: it asks
  * for each file's SHA256, compares it against the digest GitHub reports for
  * the matching release asset, and re-uploads the ones that differ. That needs
  * CONFIG_MCUMGR_GRP_FS, which by default grants a bonded peer read AND write

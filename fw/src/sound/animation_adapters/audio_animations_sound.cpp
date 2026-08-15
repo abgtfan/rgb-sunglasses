@@ -15,7 +15,7 @@
 #include <animations/pulse_animation.h>
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 #include <animations/wasm_mvp_animation.h>
 #endif
 
@@ -24,7 +24,6 @@ namespace {
  * value is reserved and could select the band in a follow-up without a wire
  * format change (issue #259). */
 constexpr size_t kColorBeatBand = 0;
-
 
 /* Single shared instance: only one audio animation is active at a time,
  * so a single drain-and-cache source serves both without double-reads. */
@@ -117,7 +116,7 @@ void fft_bars_animation_bind_default_sound_dependencies() {
 }
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 void wasm_mvp_animation_bind_default_sound_dependencies() {
     WasmMvpAnimation::getInstance()->setAudioSource(&sSoundSource);
 }

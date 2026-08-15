@@ -1,7 +1,7 @@
 /**
  * Animation-extension sync
  *
- * Animation extensions are `.llext` files the firmware discovers at boot from
+ * Animation extensions are `.rgbx` packages the firmware discovers at boot from
  * `/NAND:/ext`. They ship as bare assets on the same GitHub release as the
  * firmware image, but until now the only way onto the board was a manual USB
  * mass-storage copy — so a device that took an OTA update kept whatever
@@ -35,7 +35,7 @@ function sha256Hex(data: Uint8Array): string {
 export const EXTENSION_DIRECTORY = '/NAND:/ext';
 
 /** File suffix identifying an extension asset on a release. */
-export const EXTENSION_FILE_SUFFIX = '.llext';
+export const EXTENSION_FILE_SUFFIX = '.rgbx';
 
 export type ExtensionSyncStatus =
     /** Device's copy already matches the release. */
@@ -53,9 +53,9 @@ export type ExtensionSyncStatus =
     | 'unreadable';
 
 export interface ExtensionSyncEntry {
-    /** File name as published on the release, e.g. "plasma.llext". */
+    /** File name as published on the release, e.g. "plasma.rgbx". */
     name: string;
-    /** Absolute on-device path, e.g. "/NAND:/ext/plasma.llext". */
+    /** Absolute on-device path, e.g. "/NAND:/ext/plasma.rgbx". */
     path: string;
     status: ExtensionSyncStatus;
     /** The release asset this entry came from. */
@@ -111,14 +111,14 @@ export const MAX_EXTENSION_NAME_LENGTH = 31;
  */
 export function isValidExtensionAssetName(name: string): boolean {
     if (!name.endsWith(EXTENSION_FILE_SUFFIX)) return false;
-    if (name.length === EXTENSION_FILE_SUFFIX.length) return false; // bare ".llext"
+    if (name.length === EXTENSION_FILE_SUFFIX.length) return false; // bare ".rgbx"
     if (name.length > MAX_EXTENSION_NAME_LENGTH) return false;
     if (name.includes('/') || name.includes('\\')) return false;
     if (name.includes('..')) return false;
     return true;
 }
 
-/** The `.llext` assets of a release, in the order the release lists them. */
+/** The `.rgbx` assets of a release, in the order the release lists them. */
 export function findExtensionAssets(assets: GitHubAsset[]): GitHubAsset[] {
     return assets.filter(a => isValidExtensionAssetName(a.name));
 }

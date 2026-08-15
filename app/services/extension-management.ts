@@ -4,7 +4,7 @@
  *
  * Combines two independent sources into one truthful picture:
  *  - the release side: `planExtensionSync()`'s digest comparison of every
- *    `.llext` the release ships against the device's copies;
+ *    `.rgbx` package the release ships against the device's copies;
  *  - the device side: the FILE_MGMT LIST union (disk contents ∪ boot slots),
  *    which names files the release does NOT ship — including the divergent
  *    boot-scoped states ("uploaded since boot", "deleted but still loaded").
@@ -86,7 +86,7 @@ export interface ExtensionManagementPlan {
  * Everything keys on the bare FILE name — the same identity the firmware uses.
  * Never the manifest display name, which nothing guarantees corresponds — and
  * the name comparison is CASE-INSENSITIVE, because FatFs resolves names
- * case-insensitively: `Plasma.llext` on disk IS the release's `plasma.llext`,
+ * case-insensitively: `Plasma.rgbx` on disk IS the release's `plasma.rgbx`,
  * and an exact-case join would report the same file as both installed and
  * junk-suggested-for-removal.
  */

@@ -52,11 +52,11 @@ describe('parseAssetSha256', () => {
 });
 
 describe('isValidExtensionAssetName', () => {
-    it('accepts a plain .llext file name', () => {
-        expect(isValidExtensionAssetName('plasma.llext')).toBe(true);
+    it('accepts a plain .rgbx file name', () => {
+        expect(isValidExtensionAssetName('plasma.rgbx')).toBe(true);
     });
 
-    it('rejects non-.llext assets', () => {
+    it('rejects non-.rgbx assets', () => {
         expect(isValidExtensionAssetName('dfu_application_proto0.zip')).toBe(false);
         expect(isValidExtensionAssetName('app-release.apk')).toBe(false);
     });
@@ -64,46 +64,46 @@ describe('isValidExtensionAssetName', () => {
     it('rejects names that would escape the extension directory', () => {
         // The firmware fences this too, but a malformed asset name must never be
         // concatenated into a path that means something else.
-        expect(isValidExtensionAssetName('../mcuboot.llext')).toBe(false);
-        expect(isValidExtensionAssetName('sub/plasma.llext')).toBe(false);
-        expect(isValidExtensionAssetName('sub\\plasma.llext')).toBe(false);
-        expect(isValidExtensionAssetName('.llext')).toBe(false);
+        expect(isValidExtensionAssetName('../mcuboot.rgbx')).toBe(false);
+        expect(isValidExtensionAssetName('sub/plasma.rgbx')).toBe(false);
+        expect(isValidExtensionAssetName('sub\\plasma.rgbx')).toBe(false);
+        expect(isValidExtensionAssetName('.rgbx')).toBe(false);
     });
 
     it('rejects names longer than the firmware can store', () => {
         // extension_registry copies discovered names into a 32-byte buffer, so a
         // longer name would upload, re-hash and report "Up to date" while the
         // firmware silently failed to load a truncated path at next boot.
-        const at = 'a'.repeat(MAX_EXTENSION_NAME_LENGTH - '.llext'.length) + '.llext';
+        const at = 'a'.repeat(MAX_EXTENSION_NAME_LENGTH - '.rgbx'.length) + '.rgbx';
         expect(at.length).toBe(MAX_EXTENSION_NAME_LENGTH);
         expect(isValidExtensionAssetName(at)).toBe(true);
 
-        const over = 'a'.repeat(MAX_EXTENSION_NAME_LENGTH - '.llext'.length + 1) + '.llext';
+        const over = 'a'.repeat(MAX_EXTENSION_NAME_LENGTH - '.rgbx'.length + 1) + '.rgbx';
         expect(over.length).toBe(MAX_EXTENSION_NAME_LENGTH + 1);
         expect(isValidExtensionAssetName(over)).toBe(false);
 
-        expect(isValidExtensionAssetName('spectrum_analyzer_bars_hires.llext')).toBe(false);
+        expect(isValidExtensionAssetName('spectrum_analyzer_bars_hires.rgbx')).toBe(false);
     });
 });
 
 describe('findExtensionAssets', () => {
-    it('keeps only the .llext assets, in release order', () => {
+    it('keeps only the .rgbx assets, in release order', () => {
         const assets = [
             asset('dfu_application_proto0.zip'),
-            asset('hello.llext'),
-            asset('plasma.llext'),
+            asset('hello.rgbx'),
+            asset('plasma.rgbx'),
         ];
         expect(findExtensionAssets(assets).map(a => a.name)).toEqual([
-            'hello.llext',
-            'plasma.llext',
+            'hello.rgbx',
+            'plasma.rgbx',
         ]);
     });
 });
 
 describe('extensionPathFor', () => {
     it('builds a path under the firmware extension directory', () => {
-        expect(extensionPathFor('plasma.llext')).toBe(`${EXTENSION_DIRECTORY}/plasma.llext`);
-        expect(extensionPathFor('plasma.llext')).toBe('/NAND:/ext/plasma.llext');
+        expect(extensionPathFor('plasma.rgbx')).toBe(`${EXTENSION_DIRECTORY}/plasma.rgbx`);
+        expect(extensionPathFor('plasma.rgbx')).toBe('/NAND:/ext/plasma.rgbx');
     });
 });
 
@@ -116,29 +116,29 @@ describe('planExtensionSync', () => {
 
     it('classifies matching, differing and absent files', async () => {
         const client = clientWithHashes({
-            '/NAND:/ext/hello.llext': HASH_A,
-            '/NAND:/ext/plasma.llext': HASH_B,
-            // newfx.llext deliberately absent
+            '/NAND:/ext/hello.rgbx': HASH_A,
+            '/NAND:/ext/plasma.rgbx': HASH_B,
+            // newfx.rgbx deliberately absent
         });
         const assets = [
-            asset('hello.llext', `sha256:${HASH_A}`),
-            asset('plasma.llext', `sha256:${HASH_A}`),
-            asset('newfx.llext', `sha256:${HASH_A}`),
+            asset('hello.rgbx', `sha256:${HASH_A}`),
+            asset('plasma.rgbx', `sha256:${HASH_A}`),
+            asset('newfx.rgbx', `sha256:${HASH_A}`),
         ];
 
         const plan = await planExtensionSync(client, assets);
 
         expect(plan.map(e => [e.name, e.status])).toEqual([
-            ['hello.llext', 'up-to-date'],
-            ['plasma.llext', 'outdated'],
-            ['newfx.llext', 'missing'],
+            ['hello.rgbx', 'up-to-date'],
+            ['plasma.rgbx', 'outdated'],
+            ['newfx.rgbx', 'missing'],
         ]);
     });
 
     it('compares digests case-insensitively', async () => {
-        const client = clientWithHashes({ '/NAND:/ext/hello.llext': HASH_A });
+        const client = clientWithHashes({ '/NAND:/ext/hello.rgbx': HASH_A });
         const plan = await planExtensionSync(client, [
-            asset('hello.llext', `sha256:${'A'.repeat(64)}`),
+            asset('hello.rgbx', `sha256:${'A'.repeat(64)}`),
         ]);
         expect(plan[0].status).toBe('up-to-date');
     });
@@ -146,8 +146,8 @@ describe('planExtensionSync', () => {
     it('leaves a file alone when the release publishes no digest', async () => {
         // Guessing "outdated" here would re-upload an identical file on every
         // single update check.
-        const client = clientWithHashes({ '/NAND:/ext/hello.llext': HASH_A });
-        const plan = await planExtensionSync(client, [asset('hello.llext', undefined)]);
+        const client = clientWithHashes({ '/NAND:/ext/hello.rgbx': HASH_A });
+        const plan = await planExtensionSync(client, [asset('hello.rgbx', undefined)]);
 
         expect(plan[0].status).toBe('up-to-date');
         expect(plan[0].expectedSha256).toBeNull();
@@ -155,7 +155,7 @@ describe('planExtensionSync', () => {
 
     it('still installs a missing file when the release publishes no digest', async () => {
         const client = clientWithHashes({});
-        const plan = await planExtensionSync(client, [asset('newfx.llext', undefined)]);
+        const plan = await planExtensionSync(client, [asset('newfx.rgbx', undefined)]);
         expect(plan[0].status).toBe('missing');
     });
 
@@ -187,16 +187,16 @@ describe('planExtensionSync', () => {
         } as any;
 
         const plan = await planExtensionSync(client, [
-            asset('hello.llext', `sha256:${HASH_A}`),
-            asset('plasma.llext', `sha256:${HASH_A}`),
+            asset('hello.rgbx', `sha256:${HASH_A}`),
+            asset('plasma.rgbx', `sha256:${HASH_A}`),
         ]);
 
         expect(plan.map(e => [e.name, e.status])).toEqual([
-            ['hello.llext', 'up-to-date'],
-            ['plasma.llext', 'unreadable'],
+            ['hello.rgbx', 'up-to-date'],
+            ['plasma.rgbx', 'unreadable'],
         ]);
         expect(plan[1].deviceError).toContain('rc=16');
-        expect(entriesNeedingUpload(plan).map(e => e.name)).toEqual(['plasma.llext']);
+        expect(entriesNeedingUpload(plan).map(e => e.name)).toEqual(['plasma.rgbx']);
     });
 
     it('propagates an error that is not attributable to the FS group', async () => {
@@ -210,7 +210,7 @@ describe('planExtensionSync', () => {
         } as any;
 
         await expect(
-            planExtensionSync(client, [asset('hello.llext', `sha256:${HASH_A}`)])
+            planExtensionSync(client, [asset('hello.rgbx', `sha256:${HASH_A}`)])
         ).rejects.toThrow('File hash error');
     });
 
@@ -222,7 +222,7 @@ describe('planExtensionSync', () => {
         } as any;
 
         await expect(
-            planExtensionSync(client, [asset('hello.llext', `sha256:${HASH_A}`)])
+            planExtensionSync(client, [asset('hello.rgbx', `sha256:${HASH_A}`)])
         ).rejects.toThrow('SMP request timeout');
     });
 });
@@ -245,22 +245,22 @@ describe('syncExtensions', () => {
 
     const entries = [
         {
-            name: 'hello.llext',
-            path: '/NAND:/ext/hello.llext',
+            name: 'hello.rgbx',
+            path: '/NAND:/ext/hello.rgbx',
             status: 'up-to-date',
-            asset: asset('hello.llext'),
+            asset: asset('hello.rgbx'),
         },
         {
-            name: 'plasma.llext',
-            path: '/NAND:/ext/plasma.llext',
+            name: 'plasma.rgbx',
+            path: '/NAND:/ext/plasma.rgbx',
             status: 'outdated',
-            asset: asset('plasma.llext'),
+            asset: asset('plasma.rgbx'),
         },
         {
-            name: 'newfx.llext',
-            path: '/NAND:/ext/newfx.llext',
+            name: 'newfx.rgbx',
+            path: '/NAND:/ext/newfx.rgbx',
             status: 'missing',
-            asset: asset('newfx.llext'),
+            asset: asset('newfx.rgbx'),
         },
     ] as any;
 
@@ -270,10 +270,10 @@ describe('syncExtensions', () => {
 
         const uploaded = await syncExtensions(client, entries, download);
 
-        expect(uploaded.map((e: any) => e.name)).toEqual(['plasma.llext', 'newfx.llext']);
+        expect(uploaded.map((e: any) => e.name)).toEqual(['plasma.rgbx', 'newfx.rgbx']);
         expect(client.uploadFile.mock.calls.map((c: any[]) => c[0])).toEqual([
-            '/NAND:/ext/plasma.llext',
-            '/NAND:/ext/newfx.llext',
+            '/NAND:/ext/plasma.rgbx',
+            '/NAND:/ext/newfx.rgbx',
         ]);
     });
 
@@ -285,8 +285,8 @@ describe('syncExtensions', () => {
 
         expect(download).toHaveBeenCalledTimes(2);
         expect(download.mock.calls.map((c: any[]) => c[0].name)).toEqual([
-            'plasma.llext',
-            'newfx.llext',
+            'plasma.rgbx',
+            'newfx.rgbx',
         ]);
     });
 
@@ -307,10 +307,10 @@ describe('syncExtensions', () => {
         await syncExtensions(client, entries, download);
 
         expect(order).toEqual([
-            'download:plasma.llext',
-            'upload:/NAND:/ext/plasma.llext',
-            'download:newfx.llext',
-            'upload:/NAND:/ext/newfx.llext',
+            'download:plasma.rgbx',
+            'upload:/NAND:/ext/plasma.rgbx',
+            'download:newfx.rgbx',
+            'upload:/NAND:/ext/newfx.rgbx',
         ]);
     });
 
@@ -328,10 +328,10 @@ describe('syncExtensions', () => {
         });
 
         expect(progress).toEqual([
-            'plasma.llext 1/2 50/100',
-            'plasma.llext 1/2 100/100',
-            'newfx.llext 2/2 50/100',
-            'newfx.llext 2/2 100/100',
+            'plasma.rgbx 1/2 50/100',
+            'plasma.rgbx 1/2 100/100',
+            'newfx.rgbx 2/2 50/100',
+            'newfx.rgbx 2/2 100/100',
         ]);
     });
 
@@ -341,10 +341,10 @@ describe('syncExtensions', () => {
         const client = makeClient();
         const withDigest = [
             {
-                name: 'plasma.llext',
-                path: '/NAND:/ext/plasma.llext',
+                name: 'plasma.rgbx',
+                path: '/NAND:/ext/plasma.rgbx',
                 status: 'outdated',
-                asset: asset('plasma.llext'),
+                asset: asset('plasma.rgbx'),
                 expectedSha256: HASH_A,
             },
         ] as any;
@@ -360,10 +360,10 @@ describe('syncExtensions', () => {
         const bytes = Uint8Array.from([1, 2, 3]);
         const entry = [
             {
-                name: 'plasma.llext',
-                path: '/NAND:/ext/plasma.llext',
+                name: 'plasma.rgbx',
+                path: '/NAND:/ext/plasma.rgbx',
                 status: 'outdated',
-                asset: asset('plasma.llext'),
+                asset: asset('plasma.rgbx'),
                 expectedSha256: sha256.hex(bytes),
             },
         ] as any;
@@ -377,10 +377,10 @@ describe('syncExtensions', () => {
         const client = makeClient();
         const entry = [
             {
-                name: 'plasma.llext',
-                path: '/NAND:/ext/plasma.llext',
+                name: 'plasma.rgbx',
+                path: '/NAND:/ext/plasma.rgbx',
                 status: 'missing',
-                asset: asset('plasma.llext'),
+                asset: asset('plasma.rgbx'),
                 expectedSha256: null,
             },
         ] as any;

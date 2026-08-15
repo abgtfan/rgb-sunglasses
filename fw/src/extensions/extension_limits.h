@@ -19,7 +19,22 @@ namespace extension_host {
 /** @brief Maximum number of extension slots (discovered files, animation
  *  registry entries, BLE services, proxies). extension_registry::kMaxFiles
  *  aliases this. */
+#if defined(CONFIG_APP_EXTENSION_RUNTIME_WASM3)
+/* Package metadata, dynamic GATT services, and persistence records are all
+ * preallocated per slot. Six slots cover the four migrated effects plus
+ * Fluid and Metaballs without consuming RAM for native-era capacity that the
+ * current product cannot populate. Raise only with a measured full-image RAM
+ * budget. */
+inline constexpr size_t kMaxExtensions = 6;
+/* The RGBX wire format remains forward-compatible with sixteen parameters,
+ * but this device profile admits at most eight. Dynamic GATT tables are
+ * preallocated, so making the hardware budget explicit here saves RAM on
+ * every installed-extension slot. */
+inline constexpr size_t kMaxRuntimeParams = 8;
+#else
 inline constexpr size_t kMaxExtensions = 16;
+inline constexpr size_t kMaxRuntimeParams = 16;
+#endif
 
 /**
  * @brief First animation ID of the extension band; slot N gets

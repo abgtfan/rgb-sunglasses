@@ -751,7 +751,7 @@ mcumgr $CONN stat read flash_sim_stats
 
 ### File management (group 8), fenced to `/NAND:/ext`
 
-`CONFIG_MCUMGR_GRP_FS=y` on proto0, so the companion app can sync animation extensions during an OTA update: it asks for each `.llext` file's SHA256, compares it against the digest GitHub reports for that release asset, and re-uploads the ones that differ (`app/services/extension-sync.ts`). Adds ~4.9 KB FLASH / ~832 B RAM to the appcore.
+`CONFIG_MCUMGR_GRP_FS=y` on proto0, so the companion app can sync animation extensions during an OTA update: it asks for each `.rgbx` package's SHA256, compares it against the digest GitHub reports for that release asset, and re-uploads the ones that differ (`app/services/extension-sync.ts`). Adds ~4.9 KB FLASH / ~832 B RAM to the appcore.
 
 Three non-obvious things, all learned the hard way:
 
@@ -762,7 +762,7 @@ Three non-obvious things, all learned the hard way:
 Extension files are read once at boot by `extension_registry::init()`, so a sync only takes effect after a reboot. The FS group itself has no delete or directory-listing command (IDs are only 0 `FILE`, 1 `STAT`, 2 `HASH_CHECKSUM`, 3 `SUPPORTED_HASH_CHECKSUM`, 4 `OPENED_FILE`) — listing and removal live in this firmware's own **FILE_MGMT group (64, `MGMT_GROUP_ID_PERUSER`)** instead, `src/extensions/extension_mgmt.{h,cpp}` (PR #303, design: `fw/docs/extension-management.md`):
 
 - **LIST** (cmd 0, read, paginated) returns the union of the fenced directory's disk contents and the boot slot registry by FILE name, so "uploaded since boot" and "deleted since boot but still loaded" are first-class states the app renders directly. **One deliberate exception to the join**: a disk file whose matching slot is RETIRED is emitted *un-joined* (`loaded: false`, no slot annotations) — a remove-then-reinstall of the same name reads as a fresh "takes effect after restart" file, not as "removed", because the ghost's message is subsumed by the fresh file's. Don't write app state or a union test asserting every slot-matched disk file comes back `loaded: true`.
-- **DELETE** (cmd 1, write) is retire-first + quiesced: the boot slot is retired (activation rejected until restart, shuffle skips it), the unlink runs under the host lock so an in-flight llext load finishes before clusters are freed (FatFs is `FF_FS_LOCK=0` — an unsynchronized unlink SUCCEEDS against an open file and corrupts the volume), then the display switches away if the file backed the current animation (healthy OR fault banner) and its persisted settings are purged asynchronously. A failed unlink un-retires: a failed delete is a true no-op.
+- **DELETE** (cmd 1, write) is retire-first + quiesced: the boot slot is retired (activation rejected until restart, shuffle skips it), the unlink runs under the host lock so an in-flight extension load finishes before clusters are freed (FatFs is `FF_FS_LOCK=0` — an unsynchronized unlink SUCCEEDS against an open file and corrupts the volume), then the display switches away if the file backed the current animation (healthy OR fault banner) and its persisted settings are purged asynchronously. A failed unlink un-retires: a failed delete is a true no-op.
 - The wire enums in `extension_mgmt.h` are an app↔firmware compatibility surface (`app/services/mcumgr.ts` mirrors them) — **append-only**, kind-parameterized (`"ext"` today, `"glim"` reserved).
 - DELETE runs the full animation-switch path on the SMP workqueue thread — its stack is 4096 on proto0 for exactly that (see the board conf comment); don't shrink it back.
 

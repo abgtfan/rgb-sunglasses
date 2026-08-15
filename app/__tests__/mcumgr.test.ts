@@ -829,7 +829,7 @@ describe('SMP error typing', () => {
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({ err: { group: SmpGroup.FS, rc: FsMgmtError.FILE_NOT_FOUND } });
 
-    const error = await client.getFileHash('/NAND:/ext/x.llext').catch(e => e);
+    const error = await client.getFileHash('/NAND:/ext/x.rgbx').catch(e => e);
 
     expect(error).toBeInstanceOf(SmpCommandError);
     expect(error.group).toBe(SmpGroup.FS);
@@ -880,7 +880,7 @@ describe('McuMgrClient getFileSha256', () => {
       output: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
     });
 
-    await expect(client.getFileSha256('/NAND:/ext/x.llext')).resolves.toBe('deadbeef');
+    await expect(client.getFileSha256('/NAND:/ext/x.rgbx')).resolves.toBe('deadbeef');
   });
 
   it('accepts an ArrayBuffer, which is how some CBOR decoders return byte strings', async () => {
@@ -892,7 +892,7 @@ describe('McuMgrClient getFileSha256', () => {
       output: Uint8Array.from([0x01, 0xff]).buffer,
     });
 
-    await expect(client.getFileSha256('/NAND:/ext/x.llext')).resolves.toBe('01ff');
+    await expect(client.getFileSha256('/NAND:/ext/x.rgbx')).resolves.toBe('01ff');
   });
 
   it('returns null when the device says the file does not exist', async () => {
@@ -902,7 +902,7 @@ describe('McuMgrClient getFileSha256', () => {
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({ err: { group: SmpGroup.FS, rc: FsMgmtError.FILE_NOT_FOUND } });
 
-    await expect(client.getFileSha256('/NAND:/ext/gone.llext')).resolves.toBeNull();
+    await expect(client.getFileSha256('/NAND:/ext/gone.rgbx')).resolves.toBeNull();
   });
 
   it('rethrows any other device error rather than reporting the file as absent', async () => {
@@ -912,7 +912,7 @@ describe('McuMgrClient getFileSha256', () => {
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({ err: { group: SmpGroup.FS, rc: FsMgmtError.FILE_READ_FAILED } });
 
-    await expect(client.getFileSha256('/NAND:/ext/x.llext')).rejects.toThrow(
+    await expect(client.getFileSha256('/NAND:/ext/x.rgbx')).rejects.toThrow(
       'File hash error: group=8, rc=7'
     );
   });
@@ -924,7 +924,7 @@ describe('McuMgrClient getFileSha256', () => {
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({ type: 'crc32', len: 3, output: 12345 });
 
-    await expect(client.getFileSha256('/NAND:/ext/x.llext')).rejects.toThrow(
+    await expect(client.getFileSha256('/NAND:/ext/x.rgbx')).rejects.toThrow(
       "Expected a sha256 hash, device returned 'crc32'"
     );
   });
@@ -936,11 +936,11 @@ describe('McuMgrClient getFileSha256', () => {
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({ type: 'sha256', len: 1, output: new Uint8Array([0]) });
 
-    await client.getFileSha256('/NAND:/ext/x.llext');
+    await client.getFileSha256('/NAND:/ext/x.rgbx');
 
     expect(spy.mock.calls[0][1]).toBe(SmpGroup.FS);
     expect(spy.mock.calls[0][2]).toBe(FsCmd.HASH);
-    expect(spy.mock.calls[0][3]).toEqual({ name: '/NAND:/ext/x.llext', type: 'sha256' });
+    expect(spy.mock.calls[0][3]).toEqual({ name: '/NAND:/ext/x.rgbx', type: 'sha256' });
   });
 });
 
@@ -950,9 +950,9 @@ describe('McuMgrClient listDeviceFiles', () => {
     const internal = client as any;
     const spy = jest.spyOn(internal, 'sendRequest').mockResolvedValueOnce({
       entries: [
-        { n: 'plasma.llext', disk: true, loaded: true, d: 'Plasma', s: 1, f: false, a: true, r: false },
+        { n: 'plasma.rgbx', disk: true, loaded: true, d: 'Plasma', s: 1, f: false, a: true, r: false },
         // A file uploaded since boot carries no slot fields at all.
-        { n: 'new.llext', disk: true, loaded: false },
+        { n: 'new.rgbx', disk: true, loaded: false },
       ],
     });
 
@@ -966,7 +966,7 @@ describe('McuMgrClient listDeviceFiles', () => {
 
     expect(files).toEqual([
       {
-        name: 'plasma.llext',
+        name: 'plasma.rgbx',
         onDisk: true,
         loaded: true,
         displayName: 'Plasma',
@@ -976,7 +976,7 @@ describe('McuMgrClient listDeviceFiles', () => {
         retired: false,
       },
       {
-        name: 'new.llext',
+        name: 'new.rgbx',
         onDisk: true,
         loaded: false,
         displayName: undefined,
@@ -994,16 +994,16 @@ describe('McuMgrClient listDeviceFiles', () => {
     const spy = jest
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({
-        entries: [{ n: 'a.llext', disk: true, loaded: true }],
+        entries: [{ n: 'a.rgbx', disk: true, loaded: true }],
         off: 1,
       })
       .mockResolvedValueOnce({
-        entries: [{ n: 'b.llext', disk: true, loaded: true }],
+        entries: [{ n: 'b.rgbx', disk: true, loaded: true }],
       });
 
     const files = await client.listDeviceFiles('ext');
 
-    expect(files.map(f => f.name)).toEqual(['a.llext', 'b.llext']);
+    expect(files.map(f => f.name)).toEqual(['a.rgbx', 'b.rgbx']);
     expect(spy.mock.calls[1][3]).toEqual({ kind: 'ext', off: 1 });
   });
 
@@ -1056,7 +1056,7 @@ describe('McuMgrClient deleteDeviceFile', () => {
       .mockResolvedValueOnce({}) // FS CLOSE
       .mockResolvedValueOnce({}); // FILE_MGMT DELETE
 
-    await client.deleteDeviceFile('hello.llext');
+    await client.deleteDeviceFile('hello.rgbx');
 
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy.mock.calls[0][1]).toBe(SmpGroup.FS);
@@ -1064,7 +1064,7 @@ describe('McuMgrClient deleteDeviceFile', () => {
     expect(spy.mock.calls[1][0]).toBe(SmpOp.WRITE_REQUEST);
     expect(spy.mock.calls[1][1]).toBe(SmpGroup.FILE_MGMT);
     expect(spy.mock.calls[1][2]).toBe(FileMgmtCmd.DELETE);
-    expect(spy.mock.calls[1][3]).toEqual({ kind: 'ext', name: 'hello.llext' });
+    expect(spy.mock.calls[1][3]).toEqual({ kind: 'ext', name: 'hello.rgbx' });
     // Deletes do real work device-side (close + unlink + retire + purge); the
     // 5 s default made a COMPLETED delete look failed on a slow FAT op.
     expect(spy.mock.calls[1][4]).toBe(30000);
@@ -1075,7 +1075,7 @@ describe('McuMgrClient deleteDeviceFile', () => {
     const internal = client as any;
     const spy = jest.spyOn(internal, 'sendRequest');
 
-    await expect(client.deleteDeviceFile('x'.repeat(256) + '.llext')).rejects.toThrow(
+    await expect(client.deleteDeviceFile('x'.repeat(256) + '.rgbx')).rejects.toThrow(
       'not deletable over SMP'
     );
     await expect(client.deleteDeviceFile('')).rejects.toThrow('not deletable over SMP');
@@ -1092,7 +1092,7 @@ describe('McuMgrClient deleteDeviceFile', () => {
       .mockResolvedValueOnce({ rc: 8 }) // CLOSE: ENOTSUP
       .mockResolvedValueOnce({}); // DELETE
 
-    await expect(client.deleteDeviceFile('hello.llext')).resolves.toBeUndefined();
+    await expect(client.deleteDeviceFile('hello.rgbx')).resolves.toBeUndefined();
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
@@ -1103,7 +1103,7 @@ describe('McuMgrClient deleteDeviceFile', () => {
       .spyOn(internal, 'sendRequest')
       .mockRejectedValueOnce(new Error('SMP request timeout after 5000ms'));
 
-    await expect(client.deleteDeviceFile('hello.llext')).rejects.toThrow('timeout');
+    await expect(client.deleteDeviceFile('hello.rgbx')).rejects.toThrow('timeout');
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
@@ -1117,7 +1117,7 @@ describe('McuMgrClient deleteDeviceFile', () => {
         err: { group: SmpGroup.FILE_MGMT, rc: FileMgmtError.NOT_FOUND },
       });
 
-    await expect(client.deleteDeviceFile('gone.llext')).rejects.toMatchObject({
+    await expect(client.deleteDeviceFile('gone.rgbx')).rejects.toMatchObject({
       group: SmpGroup.FILE_MGMT,
       rc: FileMgmtError.NOT_FOUND,
     });
@@ -1136,21 +1136,21 @@ describe('McuMgrClient uploadFile', () => {
       .mockResolvedValueOnce({ off: 12 });
 
     const onProgress = jest.fn();
-    await client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(12), onProgress);
+    await client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(12), onProgress);
 
     expect(spy).toHaveBeenCalledTimes(2);
 
     const first = spy.mock.calls[0][3] as any;
     expect(first.off).toBe(0);
     expect(first.len).toBe(12);
-    expect(first.name).toBe('/NAND:/ext/x.llext');
+    expect(first.name).toBe('/NAND:/ext/x.rgbx');
 
     const second = spy.mock.calls[1][3] as any;
     expect(second.off).toBe(6);
     expect(second.len).toBeUndefined();
     // The name is NOT optional on subsequent packets, unlike image upload's
     // image/sha fields — the device needs it to reopen the file.
-    expect(second.name).toBe('/NAND:/ext/x.llext');
+    expect(second.name).toBe('/NAND:/ext/x.rgbx');
 
     expect(onProgress).toHaveBeenNthCalledWith(1, 6, 12);
     expect(onProgress).toHaveBeenNthCalledWith(2, 12, 12);
@@ -1181,7 +1181,7 @@ describe('McuMgrClient uploadFile', () => {
     // Complete the transfer in one response so the loop ends after the first
     // request; only that request's chunk size is under test here.
     const spy = jest.spyOn(internal, 'sendRequest').mockResolvedValue({ off: 100 });
-    await client.uploadFile('/NAND:/ext/a-very-long-extension-name.llext', new Uint8Array(100));
+    await client.uploadFile('/NAND:/ext/a-very-long-extension-name.rgbx', new Uint8Array(100));
 
     expect((spy.mock.calls[0][3] as any).data.length).toBeGreaterThanOrEqual(1);
   });
@@ -1193,7 +1193,7 @@ describe('McuMgrClient uploadFile', () => {
     internal.mtu = 80;
 
     const spy = jest.spyOn(internal, 'sendRequest').mockResolvedValueOnce({ off: 0 });
-    await client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(0));
+    await client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(0));
 
     expect(spy).toHaveBeenCalledTimes(1);
     expect((spy.mock.calls[0][3] as any).len).toBe(0);
@@ -1210,7 +1210,7 @@ describe('McuMgrClient uploadFile', () => {
       .mockResolvedValueOnce({ off: 4 }) // device rewinds
       .mockResolvedValueOnce({ off: 12 });
 
-    await client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(12));
+    await client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(12));
 
     expect(spy).toHaveBeenCalledTimes(3);
     expect((spy.mock.calls[2][3] as any).off).toBe(4);
@@ -1223,7 +1223,7 @@ describe('McuMgrClient uploadFile', () => {
 
     jest.spyOn(internal, 'sendRequest').mockResolvedValue({ off: 0 });
 
-    await expect(client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(12))).rejects.toThrow(
+    await expect(client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(12))).rejects.toThrow(
       'File upload stalled at offset 0'
     );
   });
@@ -1235,7 +1235,7 @@ describe('McuMgrClient uploadFile', () => {
 
     jest.spyOn(internal, 'sendRequest').mockResolvedValueOnce({ off: 99 });
 
-    await expect(client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(12))).rejects.toThrow(
+    await expect(client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(12))).rejects.toThrow(
       'File upload error: invalid offset 99 (total=12)'
     );
   });
@@ -1249,7 +1249,7 @@ describe('McuMgrClient uploadFile', () => {
       .spyOn(internal, 'sendRequest')
       .mockResolvedValueOnce({ err: { group: SmpGroup.FS, rc: FsMgmtError.FILE_WRITE_FAILED } });
 
-    await expect(client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(12))).rejects.toThrow(
+    await expect(client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(12))).rejects.toThrow(
       'File upload error at offset 0: group=8, rc=10'
     );
   });
@@ -1260,7 +1260,7 @@ describe('McuMgrClient uploadFile', () => {
     internal.mtu = 80;
 
     const spy = jest.spyOn(internal, 'sendRequest').mockResolvedValueOnce({ off: 4 });
-    await client.uploadFile('/NAND:/ext/x.llext', new Uint8Array(4));
+    await client.uploadFile('/NAND:/ext/x.rgbx', new Uint8Array(4));
 
     expect(spy.mock.calls[0][0]).toBe(SmpOp.WRITE_REQUEST);
     expect(spy.mock.calls[0][1]).toBe(SmpGroup.FS);

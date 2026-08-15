@@ -90,7 +90,7 @@ struct PersistentValuePurge {
  * thread servicing every SMP command, and a blocking flush there could park
  * all SMP traffic behind the lowest-priority persistence workqueue — whose
  * in-flight save can itself block on the extension host lock through an
- * entire llext FAT load. @p entry may be unregistered already (its record is
+ * entire extension FAT load. @p entry may be unregistered already (its record is
  * still deleted); a null @p key skips the record deletion. Re-submitting a
  * @p purge that is still queued is a harmless no-op (k_work semantics).
  *

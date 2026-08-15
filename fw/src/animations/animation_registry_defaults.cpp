@@ -35,7 +35,7 @@
 #include <animations/pulse_animation.h>
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 #include <animations/wasm_mvp_animation.h>
 #endif
 
@@ -103,74 +103,74 @@ using TiltAnimationIsActive = AnimationIsActiveBinding<Animation::Tilt>;
 using PulseAnimationIsActive = AnimationIsActiveBinding<Animation::Pulse>;
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 using WasmMvpAnimationIsActive = AnimationIsActiveBinding<Animation::WasmMvp>;
 #endif
 
-BaseAnimation *null_animation_factory() {
+BaseAnimation* null_animation_factory() {
     return NullAnimation::getInstance();
 }
 
-BaseAnimation *text_animation_factory() {
+BaseAnimation* text_animation_factory() {
     return TextAnimation::getInstance();
 }
 
 #if defined(CONFIG_ANIMATION_ZIGZAG)
-BaseAnimation *zigzag_animation_factory() {
+BaseAnimation* zigzag_animation_factory() {
     return ZigZagAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_RAINBOW)
-BaseAnimation *rainbow_animation_factory() {
+BaseAnimation* rainbow_animation_factory() {
     return RainbowAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_MY_EYES)
-BaseAnimation *my_eyes_animation_factory() {
+BaseAnimation* my_eyes_animation_factory() {
     return MyEyesAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_BEAT)
-BaseAnimation *beat_animation_factory() {
+BaseAnimation* beat_animation_factory() {
     return BeatAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_FFT_BARS)
-BaseAnimation *fft_bars_animation_factory() {
+BaseAnimation* fft_bars_animation_factory() {
     return FftBarsAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_GLIM_PLAYER)
-BaseAnimation *glim_player_animation_factory() {
+BaseAnimation* glim_player_animation_factory() {
     return GlimPlayerAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_MATRIX_CODE)
-BaseAnimation *matrix_code_animation_factory() {
+BaseAnimation* matrix_code_animation_factory() {
     return MatrixCodeAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_TILT)
-BaseAnimation *tilt_animation_factory() {
+BaseAnimation* tilt_animation_factory() {
     return TiltAnimation::getInstance();
 }
 #endif
 
 #if defined(CONFIG_ANIMATION_PULSE)
-BaseAnimation *pulse_animation_factory() {
+BaseAnimation* pulse_animation_factory() {
     return PulseAnimation::getInstance();
 }
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
-BaseAnimation *wasm_mvp_animation_factory() {
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
+BaseAnimation* wasm_mvp_animation_factory() {
     return WasmMvpAnimation::getInstance();
 }
 #endif
@@ -206,7 +206,7 @@ int animation_registry_register_defaults() {
 #if defined(CONFIG_ANIMATION_PULSE)
     AnimationIsActiveBinding<Animation::Pulse>::registerActivator(&sActivator);
 #endif
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
     AnimationIsActiveBinding<Animation::WasmMvp>::registerActivator(&sActivator);
 #endif
 
@@ -435,7 +435,7 @@ int animation_registry_register_defaults() {
 #endif
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
     ret = animation_registry_register(Animation::WasmMvp, wasm_mvp_animation_factory);
     if (ret) {
         return ret;

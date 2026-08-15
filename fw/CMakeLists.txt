@@ -76,8 +76,13 @@ target_sources_ifdef(CONFIG_FAT_FILESYSTEM_ELM app PRIVATE src/storage/glim_regi
 target_sources_ifdef(CONFIG_APP_SETTINGS_PARTITION_ERASE app PRIVATE src/storage/appcfg_erase.cpp)
 target_sources_ifdef(CONFIG_APP_FACTORY_RESET app PRIVATE src/factory_reset/factory_reset.cpp)
 target_sources_ifdef(CONFIG_APP_FACTORY_RESET app PRIVATE src/factory_reset/factory_reset_core.cpp)
-target_sources_ifdef(CONFIG_APP_EXTENSION_HOST app PRIVATE src/extensions/extension_exports.c)
-target_sources_ifdef(CONFIG_APP_EXTENSION_HOST app PRIVATE src/extensions/extension_host.cpp)
+target_sources_ifdef(CONFIG_APP_EXTENSION_RUNTIME_LLEXT app PRIVATE src/extensions/extension_exports.c)
+target_sources_ifdef(CONFIG_APP_EXTENSION_RUNTIME_LLEXT app PRIVATE src/extensions/extension_host.cpp)
+target_sources_ifdef(CONFIG_APP_EXTENSION_RUNTIME_WASM3 app PRIVATE
+    src/extensions/wasm_extension_host.cpp
+    src/extensions/rgbx_package.cpp
+    src/extensions/rgbx_package_psa.cpp
+    src/extensions/rgbx_staged_package.cpp)
 target_sources_ifdef(CONFIG_APP_WASM3_MVP app PRIVATE src/extensions/wasm_mvp_runtime.cpp)
 if(CONFIG_APP_EXTENSION_HOST OR CONFIG_APP_WASM3_MVP)
   target_sources(app PRIVATE src/extensions/sandbox_fatal_handler.cpp)
@@ -110,7 +115,7 @@ target_sources_ifdef(CONFIG_APP_CAPTURE app PRIVATE src/bluetooth/capture_servic
 target_sources_ifdef(CONFIG_IMU app PRIVATE src/imu/imu.cpp)
 target_sources_ifdef(CONFIG_ANIMATION_TILT app PRIVATE src/animations/tilt_animation.cpp)
 target_sources_ifdef(CONFIG_ANIMATION_PULSE app PRIVATE src/animations/pulse_animation.cpp)
-target_sources_ifdef(CONFIG_APP_WASM3_MVP app PRIVATE src/animations/wasm_mvp_animation.cpp)
+target_sources_ifdef(CONFIG_APP_WASM3_EMBEDDED_DEMO app PRIVATE src/animations/wasm_mvp_animation.cpp)
 target_sources_ifdef(CONFIG_APP_SHUFFLE app PRIVATE src/animations/shuffle_controller.cpp)
 target_sources_ifdef(CONFIG_APP_SHUFFLE app PRIVATE src/bluetooth/shuffle_service.cpp)
 

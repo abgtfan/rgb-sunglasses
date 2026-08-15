@@ -290,7 +290,7 @@ export interface FileHashResponse {
  * when `loaded` is true — a file uploaded since boot has no slot yet.
  */
 export interface DeviceFileEntry {
-    /** Bare file name, e.g. "plasma.llext". */
+    /** Bare file name, e.g. "plasma.rgbx". */
     name: string;
     /** The file currently exists on the FAT disk. */
     onDisk: boolean;

@@ -187,18 +187,25 @@ config APP_EXTENSION_RUNTIME_WASM3
 endchoice
 
 config APP_WASM3_MVP
-	bool "Enable the built-in Wasm3 extension MVP"
+	bool "Enable the Wasm3 extension runtime"
 	default y if APP_EXTENSION_RUNTIME_WASM3
 	depends on APP_EXTENSION_RUNTIME_WASM3
 	select THREAD_RUNTIME_STATS
 	help
-	  Builds the pinned Wasm3 interpreter and a trusted, embedded WebAssembly
-	  animation. It is selected at boot so a firmware flash provides an
-	  immediate hardware smoke test of the selected prototype ABI.
+	  Builds the pinned Wasm3 interpreter and the RGBX v2 host ABI. Production
+	  animations are discovered as .rgbx packages on the FAT partition by the
+	  extension host. The embedded demo below remains available only as an
+	  explicit bring-up fixture.
 
-	  This is an interpreter integration proof, not the production extension
-	  loader. It does not execute files from the FAT partition or accept modules
-	  from the companion app.
+config APP_WASM3_EMBEDDED_DEMO
+	bool "Enable the embedded Wasm3 bring-up animation"
+	default n
+	depends on APP_WASM3_MVP
+	help
+	  Registers the firmware-embedded WasmMvp animation selected by the v2,
+	  stateful, and input-debug prototype options. Leave this disabled in the
+	  production Wasm extension profile so effect code and defaults live only in
+	  deployable .rgbx packages.
 
 config APP_WASM3_V2_PROTOTYPE
 	bool "Run the embedded RGBX v2 prototype"
@@ -647,42 +654,45 @@ config APP_USB_PRODUCT_STRING
 	  CONFIG_BT_DEVICE_NAME.
 
 config APP_EXTENSION_HOST
-	bool "Sandboxed LLEXT animation extension host"
-	depends on APP_EXTENSION_RUNTIME_LLEXT && LLEXT && USERSPACE && FAT_FILESYSTEM_ELM
+	bool "Sandboxed animation extension host"
+	depends on (APP_EXTENSION_RUNTIME_LLEXT || APP_EXTENSION_RUNTIME_WASM3) && USERSPACE && FAT_FILESYSTEM_ELM
 	select THREAD_RUNTIME_STATS
-	default y if APP_EXTENSION_RUNTIME_LLEXT
+	default y if APP_EXTENSION_RUNTIME_LLEXT || APP_EXTENSION_RUNTIME_WASM3
 	help
-	  Discovers .llext animation extensions on /NAND:/ext at boot, loads
-	  them via the llext filesystem loader, and executes their code
-	  exclusively on a dedicated K_USER thread confined to a per-extension
-	  memory domain (issue #85). The kernel-side pattern controller
-	  exchanges data with the extension purely through the extension's own
-	  exported globals (see include/rgbx/rgbx_api.h), enforcing a per-tick
-	  CPU budget with abort/recreate/fallback recovery. Proto0 only — the
-	  legacy DK board (dk-support branch) has neither LLEXT nor USERSPACE
-	  enabled.
+	  Discovers packages on /NAND:/ext at boot and registers them as dynamic
+	  animations. The selected APP_EXTENSION_RUNTIME chooses either legacy
+	  native .llext loading or validated .rgbx WebAssembly packages. Both
+	  backends preserve lazy activation, bounded execution, fault isolation,
+	  dynamic Bluetooth metadata, and the existing file-management protocol.
 
 	  Selects THREAD_RUNTIME_STATS because the per-tick budget is charged
 	  against the sandbox thread's own execution_cycles (issue #276).
 
 config APP_EXT_FILE_TRANSFER
 	bool "Allow the companion app to sync extension files over MCUmgr"
-	depends on APP_EXTENSION_HOST && MCUMGR_GRP_FS
+	depends on APP_EXTENSION_HOST && MCUMGR
 	default y
+	select MCUMGR_GRP_FS
+	select MCUMGR_GRP_FS_CHECKSUM_HASH
+	select MCUMGR_GRP_FS_DL_CHUNK_SIZE_LIMIT
+	select MCUMGR_GRP_FS_FILE_ACCESS_HOOK
+	select MCUMGR_MGMT_NOTIFICATION_HOOKS
 	help
 	  Fences MCUmgr's file-management group to the extension directory, so
-	  the companion app can hash and replace .llext files in /NAND:/ext
+	  the companion app can hash and replace extension packages in /NAND:/ext
 	  during an OTA firmware update (it compares each file's SHA256 against
 	  the digest GitHub reports for the matching release asset) without
 	  exposing the rest of the FAT disk over BLE.
 
 	  Registers an MGMT_EVT_OP_FS_MGMT_FILE_ACCESS callback that rejects
 	  EVERY file operation — read, write, status and hash alike — whose path
-	  is not a direct child of extension_registry::kDirectory. Turning this
-	  off does NOT disable file management; it removes the fence and leaves
-	  CONFIG_MCUMGR_GRP_FS's default behaviour, where a bonded peer can read
-	  and overwrite any path on the disk (including the MCUboot staging
-	  image). Disable it only alongside CONFIG_MCUMGR_GRP_FS itself.
+	  is not a direct child of extension_registry::kDirectory.
+
+	  This option selects CONFIG_MCUMGR_GRP_FS so the group and its access
+	  fence cannot silently drift apart. If another feature independently
+	  enables CONFIG_MCUMGR_GRP_FS while this option is off, the unfenced
+	  group can read and overwrite any path on the disk (including the MCUboot
+	  staging image).
 
 config APP_EXT_FILE_MANAGEMENT
 	bool "Let the companion app list and delete extension files over MCUmgr"

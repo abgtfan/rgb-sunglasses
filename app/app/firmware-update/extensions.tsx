@@ -77,7 +77,7 @@ function confirmRemove(name: string): Promise<boolean> {
  * One screen, always reachable from the firmware-update landing page and the
  * guided flow: what this release ships (install/update/remove per row), and
  * what the device carries that the release doesn't — where every provisioned
- * board's stale `hello.llext` finally becomes visible and removable over BLE.
+ * board's stale `hello.rgbx` finally becomes visible and removable over BLE.
  *
  * There is deliberately NO "sync everything" button: install is always a
  * per-extension user choice, which is also what makes an uninstall stick —

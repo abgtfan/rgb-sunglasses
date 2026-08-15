@@ -1,14 +1,13 @@
 # RGBX package format version 1
 
-An `.rgbx` file is the future loadable WebAssembly extension format. Version 1
+An `.rgbx` file is the loadable WebAssembly extension format. Version 1
 is deliberately rigid: one fixed envelope, one fixed-position canonical CBOR
 manifest, one WebAssembly module, and one integrity digest. It contains no
 native code and grants no filesystem, networking, BLE, kernel, or WASI access.
 
-Package parsing alone does not authorize installation or execution. Firmware
-must separately enforce the manifest policy, inspect the WebAssembly feature and
-import surface, fully compile it inside the unprivileged sandbox, and complete
-the staged installation transaction.
+Package parsing alone does not authorize execution. Firmware separately enforces
+the manifest policy, inspects the WebAssembly feature and import surface, and
+fully compiles it inside the unprivileged sandbox before registering the effect.
 
 ## Binary envelope
 
@@ -87,8 +86,11 @@ Each parameter is a definite-length three-item array:
 
 Types match the existing product metadata model: `0` is uint32, `1` is a
 24-bit `0x00RRGGBB` color, `2` is a CBOR boolean, and `3` is a printable ASCII
-string of at most 31 bytes. A package has at most 16 parameters, at most four of
-which may be strings, and parameter names must be unique within the package.
+string of at most 31 bytes. The version 1 wire format can encode at most 16
+parameters, at most four of which may be strings, and parameter names must be
+unique within the package. The current glasses runtime admits up to eight
+parameters per installed effect so its dynamic GATT pools remain bounded; the
+package build command enforces that device profile before deployment.
 
 ## Validation order
 
@@ -115,10 +117,10 @@ error or digest mismatch to a closed admission failure. The platform must have
 initialized PSA Crypto before validation starts; the adapter does not initialize
 crypto, allocate memory, log package contents, or provide a fallback hash.
 
-The adapter and parser currently compile only in the dedicated ARM QEMU test
-image. That image checks the standard SHA-256 `abc` vector, admits a genuinely
-SHA-sealed package, and rejects changes in the manifest, Wasm payload, or digest
-trailer.
+The adapter and parser compile into the Wasm-only production firmware and the
+dedicated ARM QEMU test image. The test image checks the standard SHA-256 `abc`
+vector, admits a genuinely SHA-sealed package, and rejects changes in the
+manifest, Wasm payload, or digest trailer.
 
 ## Immutable staging owner
 
@@ -131,27 +133,40 @@ The staging reader is sequential and deliberately small. `Data` must return
 between one byte and the supplied capacity, `End` must return zero bytes, and
 `Error` fails the transaction. Filling the buffer triggers a separate one-byte
 read so an exact-capacity input is distinguishable from an oversized stream.
-Invalid callback states fail as protocol errors. The trusted filesystem adapter
-must obey the write capacity; no filesystem adapter is production-wired yet.
+Invalid callback states fail as protocol errors. The production filesystem
+adapter obeys the write capacity and serializes the owner with sandbox
+activation and teardown through the extension-host lock.
 
 An admitted snapshot is write-locked. A second `load()` fails before calling its
 reader and preserves the first package. The owner can be reused only after an
 explicit `reset()` performed after every sandbox consumer has stopped. Failed,
 truncated, oversized, malformed, or digest-mismatched streams expose no package
 view and cannot mutate registry or runtime state. The owner is deliberately not
-thread-safe; its future production lifecycle must be serialized with sandbox
+thread-safe; the production host serializes its lifecycle with sandbox
 activation, termination, and reset.
 
 The ARM QEMU symbol for the complete staging owner is 11,484 bytes, including
-the byte buffer and copied metadata. That alone exceeds the dual-runtime image's
-5,184-byte RAM margin above the stop-loss by 6,300 bytes. The owner therefore
-remains out of the production link until capacity is recovered, with LLEXT
-retirement as the planned recovery.
+the byte buffer and copied metadata. The Wasm-only production profile reclaimed
+the native runtime and bounds the dynamic registry to six extension slots with
+eight parameters per slot, leaving 24,992 bytes of app-core RAM in the measured
+proto0 image with guarded package upload and read-back enabled.
 
-The package-admission implementation is intentionally not linked into production.
-The dual-runtime image is too close to its flash and RAM stop-loss. Filesystem
-loading and execution remain disabled until an independently reviewed promotion
-packet either recovers enough measured capacity or retires LLEXT.
+The Wasm-only production image owns one staging buffer and one runtime. Boot
+discovery admits each package completely, copies out its metadata, then resets
+both before examining the next file. Activation re-reads the selected package,
+requires its digest to match the boot snapshot, and copies its Wasm bytes into
+the sandbox runtime. A package replaced after boot takes effect after restart;
+firmware reflashing is not part of the effect deployment path.
+
+Build and deploy the current Fluid package with:
+
+```sh
+node fw/scripts/build-rgbx-effect.mjs fluid
+fw/scripts/deploy-rgbx.sh fw/build/extensions/fluid.rgbx
+```
+
+The deploy command uploads only `/NAND:/ext/fluid.rgbx`, reads it back to verify
+the exact SHA-256, and restarts the running firmware so the registry rescans.
 
 ## Production promotion checklist
 
@@ -170,9 +185,10 @@ packet either recovers enough measured capacity or retires LLEXT.
   state.
 - Keep package bytes and digests out of ordinary logs. Report only bounded result
   codes and the already-reviewed extension identity after successful admission.
-- Preserve at least 64 KiB free app-core flash and 24 KiB free app-core RAM, or
-  retire enough LLEXT code and data to restore those margins before enabling the
-  path.
+- Preserve at least 24 KiB free app-core RAM. The current measured Wasm-only
+  proto0 image leaves 24,992 bytes. App-core flash leaves 27,872 bytes, below the
+  earlier 64 KiB target; do not spend that remaining capacity without another
+  measured reduction or an explicit budget decision.
 
 ## LLEXT retirement
 

@@ -5,7 +5,7 @@
 #include <animations/tilt_animation.h>
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 #include <animations/wasm_mvp_animation.h>
 #endif
 
@@ -43,7 +43,7 @@ void tilt_animation_bind_default_imu_dependencies() {
 }
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 void wasm_mvp_animation_bind_default_imu_dependencies() {
     WasmMvpAnimation::getInstance()->setImuSource(&sImuSource);
 }

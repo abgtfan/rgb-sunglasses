@@ -97,8 +97,8 @@ response: { "entries": [
 ```
 
 **Pagination** is mandatory in v1 (the directory is not bounded by the
-16-slot registry cap — fs_mgmt upload accepts any number of files, partial
-uploads and non-`.llext` leftovers included, and the netbuf could shrink):
+runtime registry cap — fs_mgmt upload accepts any number of files, partial
+uploads and inactive-runtime leftovers included, and the netbuf could shrink):
 the handler encodes entries until the next one would overflow a conservative
 response budget, then returns `off` for the client to continue from.
 Ordering within one pass is FAT directory order; the app re-lists from
@@ -112,7 +112,7 @@ cautionary tale; one dirent is fine, arrays are not).
 ### 3.3 DELETE (command 1, write)
 
 ```
-request:  { "kind": "ext", "name": "hello.llext" }
+request:  { "kind": "ext", "name": "hello.rgbx" }
 response: {}  |  err { group: 64, rc: <FileMgmtError> }
 ```
 
@@ -134,8 +134,8 @@ response: {}  |  err { group: 64, rc: <FileMgmtError> }
 ### 3.4 Pre-reboot semantics: retire the slot, honestly
 
 The original draft claimed deletes were invisible until reboot. **That is
-wrong**: `extension_host` is load-on-activate — `runtime_load()` re-opens the
-`.llext` from FAT on *every* activation. After a bare unlink, the extension
+wrong**: `extension_host` is load-on-activate, and the active runtime re-opens
+its package from FAT on *every* activation. After a bare unlink, the extension
 keeps rendering only until it is deactivated; any re-activation (an app
 toggle, `ext select`, or a shuffle hop into the slot) would fail its FAT read
 and fault the slot.
@@ -158,12 +158,13 @@ FAULTED handling.
 
 ### 3.5 The fence must not depend on the FS group
 
-`path_allowed()` currently lives in `extension_file_transfer.cpp`, compiled
-only under `CONFIG_APP_EXT_FILE_TRANSFER`, which `depends on ... &&
-MCUMGR_GRP_FS` — so the naïve "new group `depends on APP_EXTENSION_HOST`"
-would drop the traversal fence from the link in valid configs. The predicate
-(pure, Zephyr-free, already covered by the `extensions.file_transfer`
-native_sim suite) moves to its own translation unit
+`path_allowed()` originally lived in `extension_file_transfer.cpp`, compiled
+only under `CONFIG_APP_EXT_FILE_TRANSFER`. The pure predicate moved to its own
+translation unit so the custom group never depends on the generic FS group for
+its traversal fence. `APP_EXT_FILE_TRANSFER` now selects the generic FS group,
+its checksum framework, bounded download chunks, and its path-access hook as
+one secure feature. The predicate (pure, Zephyr-free, already covered by the
+`extensions.file_transfer` native_sim suite) lives in its own translation unit
 (`fw/src/extensions/extension_path.{h,cpp}`), compiled under
 `APP_EXTENSION_HOST`, consumed by both the FS-hook fence and the new group.
 Kconfig: `APP_EXT_FILE_MANAGEMENT` `depends on APP_EXTENSION_HOST &&

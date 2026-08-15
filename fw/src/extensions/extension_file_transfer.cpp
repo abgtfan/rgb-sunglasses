@@ -18,6 +18,14 @@
 #include <zephyr/mgmt/mcumgr/mgmt/mgmt.h>
 
 LOG_MODULE_REGISTER(ext_file_transfer, LOG_LEVEL_INF);
+
+#if !defined(CONFIG_MCUMGR_GRP_FS_DL_CHUNK_SIZE_LIMIT)
+#error "Extension file transfer requires a bounded MCUmgr download chunk"
+#endif
+static_assert(CONFIG_MCUMGR_GRP_FS_DL_CHUNK_SIZE <= 512,
+              "Extension file transfer download chunk exceeds reviewed stack bound");
+static_assert(CONFIG_MCUMGR_TRANSPORT_WORKQUEUE_STACK_SIZE >= 4096,
+              "Extension file transfer requires a 4 KiB MCUmgr workqueue stack");
 #endif
 
 namespace extension_file_transfer {

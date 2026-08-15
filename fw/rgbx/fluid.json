@@ -1,0 +1,25 @@
+{
+  "extensionId": "fluid",
+  "displayName": "Fluid",
+  "version": [1, 0, 0],
+  "rgbxAbi": 1,
+  "minimumFirmwareAbi": 1,
+  "geometry": [40, 12],
+  "capabilities": ["imu", "audio"],
+  "memoryMaxBytes": 32768,
+  "budgetClass": 0,
+  "sourceLanguage": "c",
+  "compilerId": "clang",
+  "compilerVersion": "18.1.8",
+  "sourceFile": "../src/animations/fluid_v3.c",
+  "parameters": [
+    { "type": "uint32", "name": "Max Step Ms", "default": 200 },
+    { "type": "color", "name": "Base Color", "default": 3843071 },
+    { "type": "color", "name": "Highlight", "default": 11070207 },
+    { "type": "uint32", "name": "Particles", "default": 128 },
+    { "type": "uint32", "name": "Gravity x1000", "default": 700 },
+    { "type": "uint32", "name": "Beat x1000", "default": 150 },
+    { "type": "bool", "name": "Nose Wall", "default": false },
+    { "type": "uint32", "name": "Time Scale", "default": 4000 }
+  ]
+}

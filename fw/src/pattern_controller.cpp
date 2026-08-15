@@ -32,13 +32,13 @@
 
 LOG_MODULE_REGISTER(pattern_controller, LOG_LEVEL_INF);
 
-static ConfigurationProvider *sConfigProvider = nullptr;
+static ConfigurationProvider* sConfigProvider = nullptr;
 
-void pattern_controller_set_config_provider(ConfigurationProvider *provider) {
+void pattern_controller_set_config_provider(ConfigurationProvider* provider) {
     sConfigProvider = provider;
 }
 
-static ConfigurationProvider &getPatternConfig() {
+static ConfigurationProvider& getPatternConfig() {
     if (!sConfigProvider) {
         sConfigProvider = &CoreConfig::getInstance();
     }
@@ -49,7 +49,7 @@ static ConfigurationProvider &getPatternConfig() {
 // status LED) lives in src/pattern_controller_bt_observer.cpp so it can be unit-tested
 // without linking this TU's render thread / LED controller / FAT / extension host.
 
-void pattern_controller_thread_func(void *a, void *b, void *c);
+void pattern_controller_thread_func(void* a, void* b, void* c);
 
 // Kernel-only thread: K_KERNEL_* skips the 1KB CONFIG_USERSPACE privileged stack; this
 // stack can never host a K_USER thread. (Extension code runs on the extension host's own
@@ -58,7 +58,7 @@ K_KERNEL_THREAD_DEFINE(pattern_controller_thread, CONFIG_APP_PATTERN_CONTROLLER_
                        pattern_controller_thread_func, NULL, NULL, NULL,
                        CONFIG_APP_PATTERN_CONTROLLER_THREAD_PRIORITY, 0, 0);
 
-// This thread does FAT/QSPI I/O (GLIM assets, .llext loads) and settings persistence, so
+// This thread does FAT/QSPI I/O (GLIM assets, extension loads) and settings persistence, so
 // it must stay preemptible — a long flash operation from a cooperative thread starves the
 // whole system (see fw/CLAUDE.md's coding rules and fw/docs/threading.md).
 BUILD_ASSERT(CONFIG_APP_PATTERN_CONTROLLER_THREAD_PRIORITY >= 0,
@@ -168,16 +168,15 @@ class ShuffleServiceConfigSource : public ShuffleConfigSource {
 RegistryShufflePool sShufflePool;
 ShuffleServiceConfigSource sShuffleConfigSource;
 // sys_rand32_get is entropy-seeded on proto0 (same source matrix_code_animation uses).
-ShuffleController sShuffleController(
-    sShufflePool, sShuffleConfigSource, sys_rand32_get,
-    static_cast<uint64_t>(CONFIG_APP_SHUFFLE_GRACE_S) * 1000u,
-    static_cast<uint64_t>(CONFIG_APP_SHUFFLE_MAX_GRACE_S) * 1000u);
+ShuffleController sShuffleController(sShufflePool, sShuffleConfigSource, sys_rand32_get,
+                                     static_cast<uint64_t>(CONFIG_APP_SHUFFLE_GRACE_S) * 1000u,
+                                     static_cast<uint64_t>(CONFIG_APP_SHUFFLE_MAX_GRACE_S) * 1000u);
 
 #endif  // CONFIG_APP_SHUFFLE
 
 }  // namespace
 
-BaseAnimation *getIndicator(Indicator indicator) {
+BaseAnimation* getIndicator(Indicator indicator) {
     switch (indicator) {
         case Indicator::BtConnecting:
             return BtConnectingAnimation::getInstance();
@@ -199,11 +198,11 @@ BaseAnimation *getIndicator(Indicator indicator) {
     return NULL;
 }
 
-BaseAnimation *getAnimation(Animation animation) {
+BaseAnimation* getAnimation(Animation animation) {
     return animation_registry_get(animation);
 }
 
-BaseAnimation *getBestRenderAnimation() {
+BaseAnimation* getBestRenderAnimation() {
     // Indicators have priority over other animation types
     if (currentIndicator != Indicator::None) {
         return getIndicator(currentIndicator);
@@ -212,7 +211,7 @@ BaseAnimation *getBestRenderAnimation() {
     return getAnimation(currentAnimation);
 }
 
-void pattern_controller_thread_func(void *a, void *b, void *c) {
+void pattern_controller_thread_func(void* a, void* b, void* c) {
     int ret;
 
     // LOG_INF("Pattern control thread start!");
@@ -276,8 +275,14 @@ void pattern_controller_thread_func(void *a, void *b, void *c) {
     // orphaned "appcfg/ext/<name>" blobs. Do not chase it as a fault.
     // They are deliberately not deleted — a one-shot migration delete would be exactly
     // the unnecessary NVS write this change removes.
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
     pattern_controller_change_to_animation(Animation::WasmMvp);
+#elif defined(CONFIG_APP_EXTENSION_HOST)
+    if (extension_host::count() > 0) {
+        pattern_controller_change_to_animation(extension_host::animationId(0));
+    } else {
+        pattern_controller_change_to_animation(Animation::ZigZag);
+    }
 #else
     pattern_controller_change_to_animation(Animation::ZigZag);
 #endif
@@ -296,17 +301,17 @@ void pattern_controller_thread_func(void *a, void *b, void *c) {
         if (ret) {
             LOG_ERR("Failed to acquire render buffer!");
         } else {
-            BaseAnimation *anim = getBestRenderAnimation();
+            BaseAnimation* anim = getBestRenderAnimation();
 
             // Latch current brightness value from the configuration provider
             sBrightnessForFrame = getPatternConfig().getBrightnessFactor();
 
             class PatternControllerRenderer : public AnimationRenderer {
-                const LedConfig *config_;
+                const LedConfig* config_;
                 size_t bufferId_;
 
                public:
-                PatternControllerRenderer(const LedConfig *c, size_t b)
+                PatternControllerRenderer(const LedConfig* c, size_t b)
                     : config_(c), bufferId_(b) {}
                 size_t displayWidth() const override { return config_->displayWidth; }
                 size_t displayHeight() const override { return config_->displayHeight; }
@@ -320,7 +325,7 @@ void pattern_controller_thread_func(void *a, void *b, void *c) {
                 anim->tick(renderer, kTargetRenderIntervalMs);
             } else {
                 // No animation: default to all LEDs off to save power
-                BaseAnimation *nullAnimation = animation_registry_get(Animation::None);
+                BaseAnimation* nullAnimation = animation_registry_get(Animation::None);
                 if (nullAnimation) {
                     nullAnimation->tick(renderer, kTargetRenderIntervalMs);
                 }
@@ -338,7 +343,7 @@ void pattern_controller_thread_func(void *a, void *b, void *c) {
             // overlay is active, since the indicator is what's actually ticking then and
             // the selected animation's good-moment flag would be stale.
             if (currentIndicator == Indicator::None) {
-                BaseAnimation *shuffleCur = anim;  // == getAnimation(currentAnimation) here
+                BaseAnimation* shuffleCur = anim;  // == getAnimation(currentAnimation) here
                 // The animation was ticked with this same kTargetRenderIntervalMs, so its
                 // own pacing clock and the shuffle dwell advance in lockstep on nominal
                 // ms — a requested "time to my next boundary" is exact in the same units
@@ -368,9 +373,10 @@ void pattern_controller_thread_func(void *a, void *b, void *c) {
             // sustained load, which is the per-tick log spam PR #110 banned.
             const int64_t nowMs = k_uptime_get();
             if (nowMs - lastRenderOverrunLogMs >= 5000) {
-                LOG_WRN("Render overran the tick interval %u time(s) in the last %lld ms — "
-                        "cannot keep render rate",
-                        renderOverrunsSinceLog, nowMs - lastRenderOverrunLogMs);
+                LOG_WRN(
+                    "Render overran the tick interval %u time(s) in the last %lld ms — "
+                    "cannot keep render rate",
+                    renderOverrunsSinceLog, nowMs - lastRenderOverrunLogMs);
                 lastRenderOverrunLogMs = nowMs;
                 renderOverrunsSinceLog = 0;
             }
@@ -405,7 +411,7 @@ Animation pattern_controller_get_current_animation(void) {
 
 int pattern_controller_change_to_animation(Animation animation) {
     // Try to get the next animation
-    BaseAnimation *next = getAnimation(animation);
+    BaseAnimation* next = getAnimation(animation);
 
     if (!next) {
         LOG_ERR("Cannot change to animation %d", (size_t)animation);
@@ -413,7 +419,7 @@ int pattern_controller_change_to_animation(Animation animation) {
     }
 
     // Mark the current animation as inactive, if possible
-    BaseAnimation *curr = getAnimation(currentAnimation);
+    BaseAnimation* curr = getAnimation(currentAnimation);
     if (curr) {
         curr->setActive(false);
     }
@@ -445,7 +451,7 @@ int pattern_controller_change_to_animation(Animation animation) {
     return 0;
 }
 
-int pattern_controller_set_pixel_in_framebuffer(const LedConfig *config, size_t x, size_t y,
+int pattern_controller_set_pixel_in_framebuffer(const LedConfig* config, size_t x, size_t y,
                                                 size_t bufferId, uint8_t red, uint8_t green,
                                                 uint8_t blue) {
     // Scale colors by the current brightness before submitting to the LED controller
@@ -463,8 +469,7 @@ int pattern_controller_set_pixel_in_framebuffer(const LedConfig *config, size_t 
 #endif
 
 #if defined(CONFIG_ANIMATION_MATRIX_CODE)
-#define MATRIX_CODE_SHELL_SUBCMD \
-    , (matrix_code, 11, "Matrix Code animation (green waterfall dots)")
+#define MATRIX_CODE_SHELL_SUBCMD , (matrix_code, 11, "Matrix Code animation (green waterfall dots)")
 #else
 #define MATRIX_CODE_SHELL_SUBCMD
 #endif
@@ -483,7 +488,7 @@ int pattern_controller_set_pixel_in_framebuffer(const LedConfig *config, size_t 
 #define PULSE_SHELL_SUBCMD
 #endif
 
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
 #define WASM_MVP_SHELL_SUBCMD \
     , (wasm_mvp, 15, "Wasm3 MVP animation (embedded WebAssembly extension)")
 #else
@@ -492,7 +497,7 @@ int pattern_controller_set_pixel_in_framebuffer(const LedConfig *config, size_t 
 
 #if defined(CONFIG_SHELL)
 
-static int cmd_anim_set(const struct shell *shell, size_t argc, char **argv, void *data) {
+static int cmd_anim_set(const struct shell* shell, size_t argc, char** argv, void* data) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
@@ -504,14 +509,14 @@ static int cmd_anim_set(const struct shell *shell, size_t argc, char **argv, voi
     return ret;
 }
 
-static int cmd_anim_get(const struct shell *shell, size_t argc, char **argv) {
+static int cmd_anim_get(const struct shell* shell, size_t argc, char** argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
     Animation current = pattern_controller_get_current_animation();
 
     /* Map enum value to a human-readable name for display. */
-    const char *name;
+    const char* name;
     switch (current) {
         case Animation::None:
             name = "none";
@@ -563,7 +568,7 @@ static int cmd_anim_get(const struct shell *shell, size_t argc, char **argv) {
             name = "pulse";
             break;
 #endif
-#if defined(CONFIG_APP_WASM3_MVP)
+#if defined(CONFIG_APP_WASM3_EMBEDDED_DEMO)
         case Animation::WasmMvp:
             name = "wasm_mvp";
             break;
@@ -582,13 +587,10 @@ SHELL_SUBCMD_DICT_SET_CREATE(sub_anim_set, cmd_anim_set, (none, 0, "No animation
                              (rainbow, 5, "Rainbow animation"), (my_eyes, 7, "My Eyes animation"),
                              (beat, 8, "Beat animation (per-band flash on beat detection)"),
                              (fft_bars, 9, "FFT Bars animation (live frequency bar graph)")
-                                 GLIM_PLAYER_SHELL_SUBCMD
-                                 MATRIX_CODE_SHELL_SUBCMD
-                                 TILT_SHELL_SUBCMD
-                                 PULSE_SHELL_SUBCMD
-                                 WASM_MVP_SHELL_SUBCMD);
+                                 GLIM_PLAYER_SHELL_SUBCMD MATRIX_CODE_SHELL_SUBCMD TILT_SHELL_SUBCMD
+                                     PULSE_SHELL_SUBCMD WASM_MVP_SHELL_SUBCMD);
 
-static int cmd_anim_indicator_clear(const struct shell *shell, size_t argc, char **argv) {
+static int cmd_anim_indicator_clear(const struct shell* shell, size_t argc, char** argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
@@ -596,11 +598,11 @@ static int cmd_anim_indicator_clear(const struct shell *shell, size_t argc, char
     return 0;
 }
 
-static int cmd_anim_indicator_get(const struct shell *shell, size_t argc, char **argv) {
+static int cmd_anim_indicator_get(const struct shell* shell, size_t argc, char** argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
-    const char *name;
+    const char* name;
     switch (pattern_controller_get_current_indicator()) {
         case Indicator::None:
             name = "none";
@@ -636,7 +638,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 
 #if defined(CONFIG_APP_SHUFFLE)
 
-static int cmd_anim_shuffle_status(const struct shell *shell, size_t argc, char **argv) {
+static int cmd_anim_shuffle_status(const struct shell* shell, size_t argc, char** argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
@@ -647,7 +649,7 @@ static int cmd_anim_shuffle_status(const struct shell *shell, size_t argc, char 
     return 0;
 }
 
-static int cmd_anim_shuffle_on(const struct shell *shell, size_t argc, char **argv) {
+static int cmd_anim_shuffle_on(const struct shell* shell, size_t argc, char** argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
@@ -656,7 +658,7 @@ static int cmd_anim_shuffle_on(const struct shell *shell, size_t argc, char **ar
     return 0;
 }
 
-static int cmd_anim_shuffle_off(const struct shell *shell, size_t argc, char **argv) {
+static int cmd_anim_shuffle_off(const struct shell* shell, size_t argc, char** argv) {
     ARG_UNUSED(argc);
     ARG_UNUSED(argv);
 
@@ -665,11 +667,12 @@ static int cmd_anim_shuffle_off(const struct shell *shell, size_t argc, char **a
     return 0;
 }
 
-SHELL_STATIC_SUBCMD_SET_CREATE(
-    sub_anim_shuffle,
-    SHELL_CMD(status, NULL, "Print shuffle enable/min/max/grace", cmd_anim_shuffle_status),
-    SHELL_CMD(on, NULL, "Enable shuffle mode", cmd_anim_shuffle_on),
-    SHELL_CMD(off, NULL, "Disable shuffle mode", cmd_anim_shuffle_off), SHELL_SUBCMD_SET_END);
+SHELL_STATIC_SUBCMD_SET_CREATE(sub_anim_shuffle,
+                               SHELL_CMD(status, NULL, "Print shuffle enable/min/max/grace",
+                                         cmd_anim_shuffle_status),
+                               SHELL_CMD(on, NULL, "Enable shuffle mode", cmd_anim_shuffle_on),
+                               SHELL_CMD(off, NULL, "Disable shuffle mode", cmd_anim_shuffle_off),
+                               SHELL_SUBCMD_SET_END);
 
 #define ANIM_SHUFFLE_SHELL_CMD \
     SHELL_CMD(shuffle, &sub_anim_shuffle, "Shuffle mode commands (issue #121)", NULL),

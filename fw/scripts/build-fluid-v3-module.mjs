@@ -323,8 +323,11 @@ try {
       throw error;
     }
   }
-  if (currentHeader !== header) {
+  if (process.env.RGBX_SKIP_HEADER !== "1" && currentHeader !== header) {
     writeFileSync(headerPath, header);
+  }
+  if (process.env.RGBX_WASM_OUTPUT) {
+    writeFileSync(resolve(process.env.RGBX_WASM_OUTPUT), moduleBytes);
   }
   console.log(
     `${fixtureName} RGBX module: ${moduleBytes.length} bytes, linked image ${heapBase}/` +

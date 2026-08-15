@@ -14,21 +14,18 @@
 
 /**
  * @file
- * @brief extension_host — kernel-side owner of sandboxed LLEXT animation
- * extensions (issue #85).
+ * @brief Runtime-neutral kernel-side owner of sandboxed animation extensions.
  *
- * Lifecycle (load-on-activate): at boot every .llext file in /NAND:/ext is loaded
- * TRANSIENTLY — its manifest is validated (extension_manifest.h) and copied
- * out — then immediately unloaded, so discovery costs no steady-state llext
- * heap. Only the ACTIVE extension is resident: activation records a pending
- * load and the pattern-controller thread performs the actual llext_load +
- * sandbox bring-up lazily on the first tick() (keeping FAT I/O and ELF
- * relocation off the BLE RX / shell threads that call activate()).
+ * Lifecycle (load-on-activate): at boot every file for the selected runtime is
+ * admitted transiently, its metadata is copied out, and its runtime is stopped.
+ * Only the active extension is resident. Activation records a pending load and
+ * the pattern-controller thread performs filesystem I/O and sandbox bring-up
+ * lazily on the first tick.
  * Deactivation, faults, and deadline overruns unload the extension again.
  *
  * Extension code executes exclusively on one dedicated K_USER thread
  * confined to a single shared memory domain (re-initialized per activation:
- * z_libc_partition + the extension's four llext partitions). The entry/tick
+ * the runtime's private guest memory). The entry and tick
  * function pointers travel as thread arguments, so the user thread needs no
  * access to any kernel-side state.
  */
@@ -51,7 +48,7 @@ void init();
 size_t count();
 
 /** @brief True if `slot` holds a validated, registered extension (says
- *  nothing about llext residency — only the active extension is resident). */
+ *  nothing about runtime residency; only the active extension is resident). */
 bool isLoaded(size_t slot);
 
 /** @brief True if `slot`'s sandbox died (fault/hang/load failure) and has
@@ -60,7 +57,7 @@ bool isFaulted(size_t slot);
 
 /**
  * @brief True if `slot` was retired by a runtime file delete (FILE_MGMT
- * DELETE, see extension_mgmt.cpp): its .llext is gone from disk, so
+ * DELETE, see extension_mgmt.cpp): its package is gone from disk, so
  * re-activation would fail the load-on-activate FAT read. Retired slots
  * reject activate(), are skipped by shuffle, and stay registered (slot
  * numbering and GATT services never change mid-boot) until the next boot's
@@ -88,7 +85,7 @@ void unretire(size_t slot);
 
 /**
  * @brief fs_unlink() serialized against the host's own FAT access: holds the
- * host lock across the unlink, so an in-flight llext load (boot discovery's
+ * host lock across the unlink, so an in-flight extension load (boot discovery's
  * transient loads or a lazy load-on-activate, both of which read the file
  * under that lock) completes before the clusters are freed. FatFs here runs
  * FF_FS_LOCK=0 and non-reentrant — an unsynchronized unlink SUCCEEDS against
@@ -100,13 +97,13 @@ int unlinkQuiesced(const char *path);
 /** @brief The currently active slot, or -1 (includes pending lazy loads). */
 int activeSlot();
 
-/** @brief The .llext file name (not path, not display name) `slot` was
+/** @brief The extension file name (not path, not display name) `slot` was
  *  discovered from, or nullptr. */
 const char *fileName(size_t slot);
 
 /**
  * @brief Slot whose file name equals `name`, or -1. Case-insensitive: FatFs
- * name matching is case-insensitive, so "MyExt.llext" and "myext.llext" are
+ * name matching is case-insensitive, so "MyExt.rgbx" and "myext.rgbx" are
  * the same file on disk and must resolve to the same slot — a case-sensitive
  * compare here let a case-differing DELETE unlink the file while skipping
  * retire + settings purge.
@@ -122,7 +119,7 @@ int findSlotByFileName(const char *name);
  * surviving extension's data is never erased. Asynchronous: submits the
  * cleanup and returns immediately (safe from the single SMP transport thread
  * — a blocking flush there could park every SMP command behind the lowest-
- * priority persistence workqueue and an in-flight llext load).
+ * priority persistence workqueue and an in-flight extension load).
  */
 void purgePersistence(size_t slot);
 
@@ -193,7 +190,7 @@ Animation animationId(size_t slot);
 /**
  * @brief Requests activation of `slot`: tears down whatever extension is
  * resident and records a pending load; the pattern-controller thread
- * performs the actual llext load + sandbox bring-up on the next tick().
+ * performs the actual package load + sandbox bring-up on the next tick().
  * Called by the proxy on setActive(true), typically from the BLE RX or
  * shell thread.
  *
