@@ -19,6 +19,27 @@ type TickExports = {
     rgbx_tick(dt: number): void;
 };
 
+function sectionIds(bytes: Uint8Array): number[] {
+    const ids: number[] = [];
+    let cursor = 8;
+    function readUnsigned() {
+        let value = 0;
+        let shift = 0;
+        for (;;) {
+            const byte = bytes[cursor++];
+            value |= (byte & 0x7f) << shift;
+            if ((byte & 0x80) === 0) return value;
+            shift += 7;
+        }
+    }
+    while (cursor < bytes.length) {
+        ids.push(bytes[cursor++]);
+        const size = readUnsigned();
+        cursor += size;
+    }
+    return ids;
+}
+
 async function instantiate(source: string, parameter = 0) {
     const spans: number[][] = [];
     let parameterCalls = 0;
@@ -62,6 +83,7 @@ describe('RGBScript phone-local compiler', () => {
             { kind: 'function', name: 'rgbx_init' },
             { kind: 'function', name: 'rgbx_tick' },
         ]);
+        expect(sectionIds(first.wasm)).toEqual([1, 2, 3, 6, 7, 10]);
     });
 
     it('renders exactly sixty ordered spans with accumulated time', async () => {
