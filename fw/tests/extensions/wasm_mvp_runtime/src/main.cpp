@@ -502,7 +502,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.params[4] = 700;
     inputs.params[5] = 150;
     inputs.params[6] = 0;
-    inputs.params[7] = 1500;
+    inputs.params[7] = 4000;
     inputs.accelMilli[2] = 9810;
 
     zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
@@ -511,7 +511,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     uint32_t peakWallUs = 0;
     uint32_t measuredTick = 0;
     const auto runTick = [&]() {
-        const auto result = wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output);
+        const auto result = wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output);
         ++measuredTick;
         if (result != wasm_mvp_runtime::Result::Completed) {
             TC_PRINT("fluid failed at measured tick %u\n", measuredTick);

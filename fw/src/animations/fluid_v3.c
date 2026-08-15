@@ -475,7 +475,7 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
     const uint32_t beat_x1000 = u32_clamp(rgbx_param_u32(5), 0u, 4000u);
     const uint32_t requested_dynamics_x1000 = rgbx_param_u32(7);
     const uint32_t dynamics_x1000 =
-        requested_dynamics_x1000 == 0u ? 1000u : u32_clamp(requested_dynamics_x1000, 500u, 3000u);
+        requested_dynamics_x1000 == 0u ? 1000u : u32_clamp(requested_dynamics_x1000, 500u, 4000u);
     nose_wall = rgbx_param_u32(6) != 0u;
     gravity_scale = 6.0f * (float)gravity_x1000 / 1000.0f;
     const uint32_t bounded_elapsed_ms = u32_clamp(elapsed_ms, 0u, max_step_ms);
