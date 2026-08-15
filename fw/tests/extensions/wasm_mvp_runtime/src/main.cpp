@@ -529,12 +529,12 @@ ZTEST(wasm_mvp_runtime, test_input_debug_v2_visualizes_imu_audio_and_beats) {
         wasm_mvp_runtime::Result::Completed);
 
     wasm_mvp_runtime::V2TickInputs inputs;
-    inputs.accelMilli = {9810, 0, 0};
+    inputs.accelMilli = {0, 0, 9810};
     zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),
                   wasm_mvp_runtime::Result::Completed);
     const uint32_t downHash = frameHash(sV2Output);
     zassert_equal(sV2Output.pixels[9u * 40u + 13u], 0x0000ff60u,
-                  "worn-upright positive sensor X must point down on the display");
+                  "worn-upright positive sensor Z must point down on the display");
     zassert_equal(sV2Output.pixels[10u * 40u + 34u], 0u,
                   "silent input must leave the meter empty");
 
@@ -551,7 +551,7 @@ ZTEST(wasm_mvp_runtime, test_input_debug_v2_visualizes_imu_audio_and_beats) {
     zassert_equal(sV2Output.pixels[0u * 40u + 34u], 0x00ffffffu,
                   "beat mask must illuminate the beat strip");
 
-    inputs.accelMilli = {0, 0, 9810};
+    inputs.accelMilli = {9810, 0, 0};
     inputs.audioDisplayQ16[7] = 65535;
     inputs.audioBeatMask = 0;
     zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),

@@ -12,30 +12,39 @@ The BMI270 devicetree node
 has **no `mount-matrix` and no rotation** applied. The firmware therefore
 consumes the sensor's axes **exactly as the part is soldered on the board** —
 `accel[0]`/`gyro[0]` is the chip's physical +X, and so on. There is no software
-remap anywhere in the pipeline, so **these photos are the authoritative
-description of what each axis means on the wearer's head.** If a future board
-revision rotates the part, either add a `mount-matrix` to the devicetree or
-update this document (and the images).
+remap anywhere in the pipeline. **Stationary-pose hardware captures are the
+authoritative description of what each axis means on the wearer's head.** If a
+future board revision rotates the part, either add a `mount-matrix` to the
+devicetree or update this document and its images.
 
 ## Axes as worn
 
+> **Hardware-capture correction:** a stationary capture with proto0 worn
+> normally measured approximately +9.9 m/s^2 on raw Z, with raw X and Y near
+> zero. Therefore raw **+Z**, not raw +X, points toward the crown. The annotated
+> photos below and their original X/Z labels predate that capture and must not
+> be used as calibration evidence. Raw Y is currently interpreted as the
+> display-horizontal axis; its polarity still requires an on-device tilt check.
+
 Coordinates are given for the glasses **worn normally, head upright and level**.
 
-| Axis        | Points toward…            | Anatomical | Rotation about it (gyro) |
-| ----------- | ------------------------- | ---------- | ------------------------ |
-| **+X** (red)   | the crown / straight up   | superior   | **yaw** — turning the head left/right ("no") |
-| **+Y** (green) | out the **left** temple   | wearer's left | **pitch** — nodding up/down ("yes") |
-| **+Z** (blue)  | out the **back** of the head | posterior | **roll** — bringing an ear toward a shoulder |
+| Axis | Current physical interpretation | Verification |
+| --- | --- | --- |
+| **+X** (red) | normal to the display plane | Inferred; polarity not yet bench-verified |
+| **+Y** (green) | toward the wearer's left | Pending on-device tilt confirmation |
+| **+Z** (blue) | toward the crown / straight up | Verified by stationary worn capture |
 
 This is a **right-handed** triad (X × Y = Z). Gyro output for each axis is the
 angular rate about the corresponding accelerometer axis, positive per the
-right-hand rule. The gyro *polarity* (which physical rotation direction reads
-positive) has not been bench-verified here — confirm on-device before relying on
-a specific sign.
+right-hand rule. The gyro and raw Y polarities have not been bench-verified.
+Confirm them on-device before relying on a specific sign.
 
-### Annotated views
+### Annotated views (stale axis labels)
 
-In every photo the same triad is drawn — red = X, green = Y, blue = Z. The
+These historical annotations have not yet been regenerated after the worn-pose
+capture disproved their X/Z labeling. They remain useful only as mechanical
+views of the board. In every photo the original triad is drawn: red = X, green
+= Y, blue = Z. The
 **straight** arrow(s) lie in the image plane; the **curved** arrow is the axis
 pointing roughly along the camera direction (toward or away from the viewer),
 drawn as an arc because it would otherwise be foreshortened to a dot.

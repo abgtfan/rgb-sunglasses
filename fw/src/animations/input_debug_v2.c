@@ -118,13 +118,16 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t dt_ms) {
     /* Required by the v2 ABI profile. Reading the reserved slot also proves
      * that the standard parameter import is linked, without affecting output. */
     (void)rgbx_param_u32(0);
-    const int32_t accel_up = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 0);
+    const int32_t accel_normal = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 0);
     const int32_t accel_left = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 1);
+    const int32_t accel_up = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 2);
+    (void)accel_normal;
 
-    /* Proto0's raw IMU +X points toward the crown and +Y toward the wearer's
-     * left. An accelerometer at rest measures proper acceleration opposite
-     * physical gravity. In the front-facing display frame, down is therefore
-     * +accel_up and screen-right is -accel_left. */
+    /* Physical capture on proto0 establishes that raw +Z points toward the
+     * crown; the board layout places +Y toward the wearer's left and +X normal
+     * to the display. An accelerometer at rest measures proper
+     * acceleration opposite physical gravity. In the front-facing display
+     * frame, down is therefore +accel_up and screen-right is -accel_left. */
     const int32_t screen_right = -accel_left;
     const int32_t screen_down = accel_up;
     const int32_t abs_right = iabs(screen_right);

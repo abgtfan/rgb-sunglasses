@@ -25,8 +25,8 @@ step. There is no native Fluid accelerator and no packed framebuffer.
 The currently deployed diagnostic build temporarily selects the pure-guest
 `Input Debug` module ahead of Fluid with
 `CONFIG_APP_WASM3_INPUT_DEBUG_PROTOTYPE=y`. The left 27 columns show the raw
-accelerometer X/Y projection, transformed from the proto0 sensor axes into the
-worn display frame, as an eight-direction gravity arrow. A centered
+accelerometer Y/Z projection, transformed from the measured proto0 sensor axes
+into the worn display frame, as an eight-direction gravity arrow. A centered
 orange marker means gravity is mostly normal to the panel plane. The right side
 shows the peak of the 20 audio display buckets as a ten-row meter and flashes
 its top strip when any audio beat bit is set. The guest reads the input ABI and
@@ -55,12 +55,12 @@ also proves the 32 KiB fixed-memory admission rule, deterministic restart,
 initial-frame retention, guest trap and infinite-loop containment followed by
 recovery, and 1,000 reset and recreate cycles without arena drift. The added
 input-debug case proves that changing accelerometer direction changes the
-arrow, worn-upright sensor +X maps to display-down, audio level changes the
+arrow, worn-upright sensor +Z maps to display-down, audio level changes the
 meter, the beat mask changes the beat strip, and Z-only gravity produces the
-no-projection marker. Physical input capture confirmed approximately 1 g on
-the stationary Z axis when the panel was flat. That evidence exposed and then
-verified the separate sensor-to-display transform: proto0 sensor +X points
-toward the crown and must drive vertical display motion, not horizontal motion.
+downward arrow. Physical input capture in the worn pose confirmed approximately
+1 g on the stationary Z axis, with X and Y near zero. That evidence supersedes
+the stale coordinate-frame document: proto0 sensor +Z points toward the crown
+and must drive vertical display motion, while X is normal to the panel.
 
 The 500-particle capacity candidate was deployed and remains the memory-capacity
 baseline. It proved that the original particle envelope fits the
@@ -71,15 +71,15 @@ DFU package SHA-256 is
 `fe04db2f82501b0016c93836a22dd183f4927f41b55132823e5916b5e3963fd4`.
 
 The input-debug image is now active and confirmed on proto0 as app image
-`e90e49debbdd8676d80163ad9b8ba2c0a3b42386c5c5398930b00eccfae8ef2a`.
-Its deterministic guest is 3,306 bytes, has a 4,096-byte linked image inside
+`769d9093d9054a094b5f867d9abf702103f116e4b4db025564f88e3c0862a5fe`.
+Its deterministic guest is 3,313 bytes, has a 4,096-byte linked image inside
 the fixed 32 KiB page, and has module SHA-256
-`9c6d830a09333a545a40ea7a1f107f119b24800df74b910fda93f24f101558cf`.
+`ebc862b7f336357f2f8e01231fde7c7efe86a0044ba1eaf115512e79007e3bc4`.
 `fw/scripts/build-input-debug-v2-module.mjs` regenerates it through the same
-LLVM 18 and fixed-page validation path as Fluid. The full app uses 844,380 of
+LLVM 18 and fixed-page validation path as Fluid. The full app uses 844,384 of
 900,608 flash bytes and 385,440 of 450,560 RAM bytes. Its deployed DFU package
 SHA-256 is
-`e08124dc5b3dee5325bd1cfc80873b83661bcdfc9ea950e03a3c8212ea08d904`.
+`b6fa3c5d232f773cf349f73d759f0f09c2da97c823283a7f845b2f04d5806abf`.
 
 ## Effect inventory
 
