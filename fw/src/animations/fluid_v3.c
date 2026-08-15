@@ -27,7 +27,7 @@ rgbx_retain_frame(void);
 #define SCATTER_BATCH 128u
 #define SOLVE_BATCH 120u
 #define ADVECT_BATCH 64u
-#define DAMPING 0.994f
+#define VELOCITY_DRAG_PER_SECOND 0.5f
 #define ELASTICITY 0.35f
 #define GRID_PRESSURE 0.90f
 #define GRID_VISCOSITY 0.65f
@@ -69,7 +69,7 @@ static uint8_t band_glow[4];
 static float music_energy;
 static float smooth_gravity_x;
 static float smooth_gravity_y;
-static uint32_t rng_state;
+static uint32_t previous_beat_mask;
 static uint32_t particle_count;
 static uint32_t initialized;
 static uint32_t nose_wall;
@@ -77,6 +77,7 @@ static uint32_t phase;
 static uint32_t work_index;
 static uint32_t accumulated_ms;
 static float step_dt;
+static float velocity_damping;
 static float gravity_scale;
 static float pending_impulse[4];
 static float cycle_impulse[4];
@@ -104,20 +105,6 @@ static inline float square_root(float value) {
     return __builtin_sqrtf(value);
 }
 
-static uint32_t random_u32(void) {
-    uint32_t value = rng_state;
-    value ^= value << 13u;
-    value ^= value >> 17u;
-    value ^= value << 5u;
-    rng_state = value;
-    return value;
-}
-
-static float random_range(float low, float high) {
-    const float unit = (float)(random_u32() & 0x00ffffffu) / 16777216.0f;
-    return low + (high - low) * unit;
-}
-
 static inline int sim_x(float x) {
     int cell = (int)(x * 0.5f);
     return cell < 0 ? 0 : (cell >= SIM_W ? SIM_W - 1 : cell);
@@ -142,11 +129,16 @@ static inline uint16_t mass_at(int x, int y) {
     return grid_mass[y * SIM_W + x];
 }
 
+static uint32_t target_render_cells(uint32_t count) {
+    return u32_clamp((count * RENDER_VOLUME_NUMERATOR + RENDER_VOLUME_DENOMINATOR - 1u) /
+                         RENDER_VOLUME_DENOMINATOR,
+                     1u, SIM_CELLS);
+}
+
 static void begin_reset(uint32_t count) {
     particle_count = count;
     phase = PHASE_RESET;
     work_index = 0;
-    rng_state = 0x00c0ffeeu;
     initialized = 0;
     accumulated_ms = 0;
     for (uint32_t band = 0; band < 4u; ++band) {
@@ -156,9 +148,18 @@ static void begin_reset(uint32_t count) {
 }
 
 static void reset_particles(uint32_t begin, uint32_t end) {
+    /* Start in a deterministic hydrostatic-looking pack instead of making the
+     * wearer watch a random cloud settle. Forty physical columns keep the
+     * bottom row covered at the default profile. The layer depth follows the
+     * same visual-volume contract as rendering, including the 500-particle
+     * capacity profile. */
+    const uint32_t layers = (particle_count + PANEL_W - 1u) / PANEL_W;
+    const float target_height = (float)(target_render_cells(particle_count) * 4u) / PANEL_W;
+    const float layer_step = target_height / (float)layers;
     for (uint32_t i = begin; i < end; ++i) {
-        particles[i].x = random_range(1.0f, 39.0f);
-        particles[i].y = random_range(6.0f, 11.5f);
+        const uint32_t layer = i / PANEL_W;
+        particles[i].x = 0.5f + (float)(i % PANEL_W);
+        particles[i].y = f_max(0.5f, 11.5f - (float)layer * layer_step);
         particles[i].vx = 0.0f;
         particles[i].vy = 0.0f;
     }
@@ -180,6 +181,10 @@ static void begin_scatter(uint32_t max_step_ms) {
     }
     const uint32_t frame_ms = u32_clamp(accumulated_ms, 5u, max_step_ms);
     step_dt = (float)frame_ms / 1000.0f;
+    /* Express drag in simulated seconds so a slow renderer and the phone
+     * simulator settle at the same rate. The old 0.994-per-cycle multiplier
+     * retained coherent beat velocity for several seconds. */
+    velocity_damping = 1.0f / (1.0f + VELOCITY_DRAG_PER_SECOND * step_dt);
     accumulated_ms = 0;
 }
 
@@ -211,10 +216,10 @@ static void solve_grid(uint32_t begin, uint32_t end) {
         const float gradient_y = (float)mass_at(x, y + 1) - (float)mass_at(x, y - 1);
 
         grid_velocity_x[cell] =
-            average_vx - gradient_x * GRID_PRESSURE * step_dt +
+            average_vx * velocity_damping - gradient_x * GRID_PRESSURE * step_dt +
             smooth_gravity_x * gravity_scale * step_dt;
         grid_velocity_y[cell] =
-            average_vy - gradient_y * GRID_PRESSURE * step_dt +
+            average_vy * velocity_damping - gradient_y * GRID_PRESSURE * step_dt +
             smooth_gravity_y * gravity_scale * step_dt;
     }
 }
@@ -269,13 +274,11 @@ static void advect_particles(uint32_t begin, uint32_t end) {
         Particle* particle = &particles[i];
         const int cell = sim_index(particle->x, particle->y);
         particle->vx =
-            (particle->vx * (1.0f - GRID_VISCOSITY) +
-             grid_velocity_x[cell] * GRID_VISCOSITY) *
-            DAMPING;
+            particle->vx * (1.0f - GRID_VISCOSITY) * velocity_damping +
+            grid_velocity_x[cell] * GRID_VISCOSITY;
         particle->vy =
-            (particle->vy * (1.0f - GRID_VISCOSITY) +
-             grid_velocity_y[cell] * GRID_VISCOSITY) *
-            DAMPING;
+            particle->vy * (1.0f - GRID_VISCOSITY) * velocity_damping +
+            grid_velocity_y[cell] * GRID_VISCOSITY;
         apply_particle_impulses(particle);
         particle->x += step_dt * particle->vx;
         particle->y += step_dt * particle->vy;
@@ -354,10 +357,7 @@ static void rebuild_render_levels(void) {
     for (uint32_t cell = 0; cell < SIM_CELLS; ++cell) {
         render_level[cell] = 0;
     }
-    const uint32_t target_cells =
-        u32_clamp((particle_count * RENDER_VOLUME_NUMERATOR + RENDER_VOLUME_DENOMINATOR - 1u) /
-                      RENDER_VOLUME_DENOMINATOR,
-                  1u, SIM_CELLS);
+    const uint32_t target_cells = target_render_cells(particle_count);
 
     uint32_t allocated_cells = 0;
     const uint32_t filtered_total_mass = particle_count * 4u;
@@ -455,6 +455,7 @@ __attribute__((export_name("rgbx_init"))) void rgbx_init(void) {
     music_energy = 0.0f;
     smooth_gravity_x = 0.0f;
     smooth_gravity_y = 1.0f;
+    previous_beat_mask = 0;
     for (uint32_t band = 0; band < 4u; ++band) {
         band_previous[band] = 0.0f;
         band_baseline[band] = 0.0f;
@@ -472,9 +473,14 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
     const uint32_t requested_particles = u32_clamp(rgbx_param_u32(3), MIN_PARTICLES, MAX_PARTICLES);
     const uint32_t gravity_x1000 = u32_clamp(rgbx_param_u32(4), 0u, 4000u);
     const uint32_t beat_x1000 = u32_clamp(rgbx_param_u32(5), 0u, 4000u);
+    const uint32_t requested_dynamics_x1000 = rgbx_param_u32(7);
+    const uint32_t dynamics_x1000 =
+        requested_dynamics_x1000 == 0u ? 1000u : u32_clamp(requested_dynamics_x1000, 500u, 3000u);
     nose_wall = rgbx_param_u32(6) != 0u;
     gravity_scale = 6.0f * (float)gravity_x1000 / 1000.0f;
-    accumulated_ms = u32_clamp(accumulated_ms + elapsed_ms, 0u, max_step_ms);
+    const uint32_t bounded_elapsed_ms = u32_clamp(elapsed_ms, 0u, max_step_ms);
+    const uint32_t simulated_elapsed_ms = bounded_elapsed_ms * dynamics_x1000 / 1000u;
+    accumulated_ms = u32_clamp(accumulated_ms + simulated_elapsed_ms, 0u, max_step_ms);
 
     if (!initialized || particle_count != requested_particles) {
         if (particle_count != requested_particles || work_index == 0u) {
@@ -494,6 +500,8 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
     }
 
     const uint32_t beat_mask = rgbx_input_u32(INPUT_AUDIO_BEAT_MASK, 0);
+    const uint32_t rising_beat_mask = beat_mask & ~previous_beat_mask;
+    previous_beat_mask = beat_mask;
     const float beat_scale = (float)beat_x1000 / 1000.0f;
     float total_energy = 0.0f;
     uint32_t dominant_band = 0;
@@ -511,9 +519,10 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
         band_baseline[band] = band_baseline[band] * 0.975f + energy * 0.025f;
         const float absolute_floor = 0.020f / f_max(0.25f, beat_scale);
         const uint32_t custom_beat =
-            band_cooldown[band] == 0 && energy > absolute_floor &&
-            (energy > band_baseline[band] * 1.10f || energy > previous * 1.20f);
-        if (beat_scale > 0.0f && (((beat_mask >> band) & 1u) || custom_beat)) {
+            ((beat_mask >> band) & 1u) == 0u && band_cooldown[band] == 0 &&
+            energy > absolute_floor && energy > band_baseline[band] * 1.10f &&
+            energy > previous * 1.20f;
+        if (beat_scale > 0.0f && (((rising_beat_mask >> band) & 1u) || custom_beat)) {
             apply_band_impulse(band, energy, beat_scale);
             band_cooldown[band] = 3;
             const uint32_t glow = band_glow[band] + 140u;

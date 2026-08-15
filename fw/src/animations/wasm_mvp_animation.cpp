@@ -150,6 +150,10 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
      * stronger physical response through the beat multiplier. */
     inputs.params[5] = 150;
     inputs.params[6] = 0;
+    /* Advance guest physics faster than wall time without increasing work per
+     * render tick. This keeps the coarse pure-guest solver responsive even
+     * when the controller cannot sustain its nominal 90 Hz cadence. */
+    inputs.params[7] = 1500;
 #else
     inputs.params[0] = 50;
     inputs.params[1] = 0x00ff40ff;

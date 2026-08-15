@@ -111,6 +111,14 @@ size_t litPixelCountInRow(const wasm_mvp_runtime::V2TickOutput& output, size_t y
     return pixels;
 }
 
+uint8_t maxRedChannel(const wasm_mvp_runtime::V2TickOutput& output) {
+    uint8_t maximum = 0;
+    for (uint32_t pixel : output.pixels) {
+        maximum = std::max(maximum, colorChannel(pixel, 16u));
+    }
+    return maximum;
+}
+
 int32_t topLitRow(const wasm_mvp_runtime::V2TickOutput& output, size_t x) {
     for (size_t y = 0; y < wasm_mvp_runtime::kV2Height; ++y) {
         if (output.pixels[y * wasm_mvp_runtime::kV2Width + x] != 0) {
@@ -494,6 +502,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.params[4] = 700;
     inputs.params[5] = 150;
     inputs.params[6] = 0;
+    inputs.params[7] = 1500;
     inputs.accelMilli[2] = 9810;
 
     zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
@@ -540,6 +549,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
                      "initial Fluid column %zu must start in the bottom rows", x);
     }
     const uint32_t firstHash = frameHash(sV2Output);
+    const uint8_t silentMaxRed = maxRedChannel(sV2Output);
     TC_PRINT(
         "fluid v3 128-particle coarse-grid first frame: %u ticks, hash %08x, peak cpu %u us, "
         "wall %u us, arena %zu B\n",
@@ -551,16 +561,43 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     zassert_equal(frameHash(sV2Output), firstHash,
                   "Fluid retained physics tick changed the committed frame");
 
-    uint32_t settledFrames = 0;
-    while (settledFrames < 48u) {
+    /* A host beat flag may span multiple guest ticks. It is one event, not a
+     * request to inject force on every retained phase. Hold it across two
+     * complete Fluid cycles, then require both color and geometry to settle
+     * promptly after silence. */
+    inputs.audioBandQ16[0] = 65535u;
+    inputs.audioBeatMask = 1u;
+    uint8_t beatMaxRed = silentMaxRed;
+    for (uint32_t tick = 0; tick < 8u; ++tick) {
+        runTick();
+        beatMaxRed = std::max(beatMaxRed, maxRedChannel(sV2Output));
+    }
+    zassert_true(beatMaxRed > silentMaxRed,
+                 "held host beat did not produce a visible Fluid response");
+    inputs.audioBandQ16[0] = 0;
+    inputs.audioBeatMask = 0;
+
+    uint32_t quietFrames = 0;
+    uint32_t recoveredFrames = 0;
+    while (quietFrames < 12u && recoveredFrames < 3u) {
         runTick();
         if (sV2Output.frameCommitted) {
             zassert_equal(litPixelCount(sV2Output), 144u,
-                          "default Fluid volume drifted after %u settled frames",
-                          settledFrames + 1u);
-            ++settledFrames;
+                          "default Fluid volume drifted after a sound impulse");
+            ++quietFrames;
+            bool bottomSettled =
+                litPixelCountInRow(sV2Output, wasm_mvp_runtime::kV2Height - 1u) ==
+                wasm_mvp_runtime::kV2Width;
+            for (size_t x = 0; x < wasm_mvp_runtime::kV2Width && bottomSettled; ++x) {
+                bottomSettled = topLitRow(sV2Output, x) >= 8;
+            }
+            const bool colorSettled = maxRedChannel(sV2Output) <= silentMaxRed + 2u;
+            recoveredFrames = bottomSettled && colorSettled ? recoveredFrames + 1u : 0u;
         }
     }
+    zassert_equal(recoveredFrames, 3u,
+                  "Fluid did not settle within 12 frames after a held sound impulse");
+    TC_PRINT("fluid v3 held-beat recovery: %u quiet frames\n", quietFrames);
 
     /* A five-degree right tilt has sin(5 deg) ~= 0.087 and cos(5 deg) ~=
      * 0.996. It should slope the free surface, not drain the volume into the
