@@ -103,14 +103,14 @@ config APP_CAPTURE
 
 config APP_CAPTURE_QUEUE_FRAMES
 	int "Capture PCM tap depth, in 32 ms blocks"
-	default 8
+	default 16
 	depends on APP_CAPTURE
 	help
 	  Buffering between the DSP thread and the capture writer. A flash sector
 	  erase stalls the writer for hundreds of ms, and anything not buffered
 	  across that stall is a dropped block. 8 blocks is ~256 ms. The recorder
-	  reports its drop count, so raise this if a capture reports drops rather
-	  than guessing.
+	  reports its drop count. Hardware recovery from transient QSPI errors needs
+	  16 blocks to cover the close, reopen, seek, and retry interval.
 
 config APP_CAPTURE_THREAD_STACK_SIZE
 	int "Capture worker stack size"

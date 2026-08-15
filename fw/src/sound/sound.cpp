@@ -764,6 +764,31 @@ static bool record_stop_requested(void) {
     return atomic_get(&s_record_stop_requested) != 0;
 }
 
+/* Write len bytes at absolute offset pos, recovering from FatFS's sticky
+ * per-file error state after a transient QSPI failure. A failed FIL object must
+ * be closed and reopened before another write can succeed. */
+static int recording_write_at_retry(struct fs_file_t *f, const char *path, off_t pos,
+                                    const void *buf, size_t len, uint32_t *io_retries) {
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0 || fs_tell(f) != pos) {
+            if (fs_seek(f, pos, FS_SEEK_SET) < 0) {
+                goto reopen;
+            }
+        }
+        if (fs_write(f, buf, len) == (ssize_t)len) {
+            return 0;
+        }
+    reopen:
+        (*io_retries)++;
+        fs_close(f);
+        k_msleep(50);
+        if (fs_open(f, path, FS_O_WRITE) < 0) {
+            return -EIO;
+        }
+    }
+    return -EIO;
+}
+
 #if defined(CONFIG_IMU)
 #include <imu/imu.h>
 
@@ -795,9 +820,13 @@ static char s_imu_batch[IMU_CSV_CHUNK + IMU_CSV_LINE_MAX];
 struct imu_sidecar {
     struct fs_file_t file;
     bool open;
+    bool failed;
     int64_t t0_ms;
+    off_t file_pos;
     size_t len;
     uint32_t samples;
+    uint32_t io_retries;
+    char path[96];
 };
 
 static void imu_sidecar_flush(struct imu_sidecar *sc, bool final) {
@@ -810,17 +839,18 @@ static void imu_sidecar_flush(struct imu_sidecar *sc, bool final) {
          * host converter skips malformed rows silently, so the scenario would
          * just be missing a span of IMU keyframes with nothing to notice.
          * Matches the `written != size` check the two WAV writers use. */
-        if (fs_write(&sc->file, s_imu_batch, take) != (ssize_t)take) {
+        if (recording_write_at_retry(&sc->file, sc->path, sc->file_pos, s_imu_batch, take,
+                                     &sc->io_retries) != 0) {
             /* Give the handle back immediately. FatFs allows only
              * CONFIG_FS_FATFS_NUM_FILES (4) open files device-wide, and leaving
              * it open would starve GLIM loads, extension loads, coredump writes
-             * and MCUmgr DFU staging alike — every fs_open would return -ENOMEM
-             * until reboot. imu_sidecar_close() early-returns on !open, so this
-             * is the only place that can release it. */
+             * and MCUmgr DFU staging alike. */
             fs_close(&sc->file);
-            sc->open = false; /* stop trying; the WAV is the primary artifact */
+            sc->open = false;
+            sc->failed = true;
             return;
         }
+        sc->file_pos += (off_t)take;
         sc->len -= take;
         if (sc->len > 0) {
             memmove(s_imu_batch, &s_imu_batch[take], sc->len);
@@ -829,18 +859,20 @@ static void imu_sidecar_flush(struct imu_sidecar *sc, bool final) {
 }
 
 static int imu_sidecar_open(struct imu_sidecar *sc, const char *wav_path, int64_t t0_ms) {
-    char path[96];
-    (void)snprintf(path, sizeof(path), "%s.imu.csv", wav_path);
+    (void)snprintf(sc->path, sizeof(sc->path), "%s.imu.csv", wav_path);
 
     fs_file_t_init(&sc->file);
-    int ret = fs_open(&sc->file, path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+    int ret = fs_open(&sc->file, sc->path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
     if (ret < 0) {
         return ret;
     }
     sc->open = true;
+    sc->failed = false;
     sc->t0_ms = t0_ms;
+    sc->file_pos = 0;
     sc->len = 0;
     sc->samples = 0;
+    sc->io_retries = 0;
 
     /* Header padded to a full sector, so every subsequent chunk lands aligned —
      * same trick as the analysis CSV's #PARAMS line. */
@@ -852,11 +884,14 @@ static int imu_sidecar_open(struct imu_sidecar *sc, const char *wav_path, int64_
         s_imu_batch[n] = ' ';
     }
     s_imu_batch[IMU_CSV_CHUNK - 1] = '\n';
-    if (fs_write(&sc->file, s_imu_batch, IMU_CSV_CHUNK) < 0) {
+    if (recording_write_at_retry(&sc->file, sc->path, sc->file_pos, s_imu_batch,
+                                 IMU_CSV_CHUNK, &sc->io_retries) != 0) {
         fs_close(&sc->file);
         sc->open = false;
+        sc->failed = true;
         return -EIO;
     }
+    sc->file_pos += IMU_CSV_CHUNK;
     k_msgq_purge(&imu_tap_q);
     return 0;
 }
@@ -900,14 +935,21 @@ static void imu_sidecar_drain(struct imu_sidecar *sc) {
     }
 }
 
-static void imu_sidecar_close(struct imu_sidecar *sc, const struct shell *shell) {
-    if (!sc->open) {
-        return;
+static int imu_sidecar_close(struct imu_sidecar *sc, const struct shell *shell) {
+    if (sc->open) {
+        imu_sidecar_flush(sc, true);
     }
-    imu_sidecar_flush(sc, true);
-    fs_close(&sc->file);
-    sc->open = false;
-    shell_print(shell, "IMU sidecar: %u samples", sc->samples);
+    if (sc->open) {
+        fs_close(&sc->file);
+        sc->open = false;
+    }
+    if (sc->failed) {
+        shell_error(shell, "IMU sidecar failed after %u samples and %u io retries", sc->samples,
+                    sc->io_retries);
+        return -EIO;
+    }
+    shell_print(shell, "IMU sidecar: %u samples, %u io retries", sc->samples, sc->io_retries);
+    return 0;
 }
 #endif /* CONFIG_IMU */
 
@@ -1243,7 +1285,9 @@ static int record_wav_tap(const struct shell *shell, uint32_t duration_s, const 
     }
     fs_close(&fcsv);
 #if defined(CONFIG_IMU)
-    imu_sidecar_close(&imu_sc, shell);
+    if (imu_sidecar_close(&imu_sc, shell) != 0) {
+        io_error = true;
+    }
 #endif
 
     /* A capture that aborted must not look like a success: the files above were
@@ -1453,9 +1497,14 @@ static int record_wav_direct(const struct shell *shell, uint32_t duration_s, con
     fs_close(&f);
 
 #if defined(CONFIG_IMU)
-    imu_sidecar_close(&imu_sc, shell);
+    const int imu_result = imu_sidecar_close(&imu_sc, shell);
 #endif
     atomic_set(&s_direct_armed, 0);
+#if defined(CONFIG_IMU)
+    if (imu_result != 0) {
+        return imu_result;
+    }
+#endif
     if (stopped_early) {
         shell_print(shell, "Stopped early at %u of %u blocks", total_bytes / BLOCK_SIZE,
                     total_blocks);
@@ -1544,6 +1593,7 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
         .data_id = {'d', 'a', 't', 'a'},
         .data_size = 0,
     };
+    uint32_t io_retries = 0;
     /* One full sector: RIFF+fmt, a JUNK pad, then the data chunk header, so PCM
      * begins exactly at WAV_DATA_OFFSET and every batch write below is
      * sector-aligned. s_capture_batch doubles as the scratch for it — it is
@@ -1555,7 +1605,7 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
     memcpy(&prologue[36], "JUNK", 4);
     memcpy(&prologue[40], &junk_size, 4);
     memcpy(&prologue[WAV_DATA_OFFSET - 8], "data", 4);
-    if (fs_write(&f, prologue, WAV_DATA_OFFSET) != (ssize_t)WAV_DATA_OFFSET) {
+    if (recording_write_at_retry(&f, path, 0, prologue, WAV_DATA_OFFSET, &io_retries) != 0) {
         shell_error(shell, "Failed to write WAV header");
         fs_close(&f);
         atomic_set(&s_capture_armed, 0);
@@ -1578,6 +1628,7 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
     uint32_t blocks_captured = 0;
     uint32_t batched = 0;
     uint32_t total_bytes = 0;
+    off_t wav_pos = WAV_DATA_OFFSET;
     uint32_t timeouts = 0;
     bool io_error = false;
     bool stopped_early = false;
@@ -1610,13 +1661,14 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
 #endif
 
         if (batched == CAPTURE_BATCH_BLOCKS) {
-            ssize_t written = fs_write(&f, s_capture_batch, sizeof(s_capture_batch));
-            if (written != (ssize_t)sizeof(s_capture_batch)) {
-                shell_error(shell, "PCM write failed: %d", (int)written);
+            if (recording_write_at_retry(&f, path, wav_pos, s_capture_batch,
+                                         sizeof(s_capture_batch), &io_retries) != 0) {
+                shell_error(shell, "PCM write failed after retries");
                 io_error = true;
                 break;
             }
-            total_bytes += (uint32_t)written;
+            wav_pos += (off_t)sizeof(s_capture_batch);
+            total_bytes += (uint32_t)sizeof(s_capture_batch);
             batched = 0;
         }
     }
@@ -1624,9 +1676,13 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
     /* Flush the partial batch so an early stop keeps every block it captured. */
     if (batched > 0 && !io_error) {
         size_t tail = batched * AUDIO_FFT_SIZE * sizeof(int16_t);
-        ssize_t written = fs_write(&f, s_capture_batch, tail);
-        if (written == (ssize_t)tail) {
-            total_bytes += (uint32_t)written;
+        if (recording_write_at_retry(&f, path, wav_pos, s_capture_batch, tail, &io_retries) ==
+            0) {
+            total_bytes += (uint32_t)tail;
+            wav_pos += (off_t)tail;
+        } else {
+            shell_error(shell, "PCM final write failed after retries");
+            io_error = true;
         }
     }
 
@@ -1635,14 +1691,21 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
     /* Patch the two sizes in place rather than rewriting the sector: file_size at
      * offset 4, data_size in the data-chunk header at WAV_DATA_OFFSET - 4. */
     uint32_t file_size = total_bytes + WAV_DATA_OFFSET - 8;
-    fs_seek(&f, 4, FS_SEEK_SET);
-    fs_write(&f, &file_size, sizeof(file_size));
-    fs_seek(&f, WAV_DATA_OFFSET - 4, FS_SEEK_SET);
-    fs_write(&f, &total_bytes, sizeof(total_bytes));
+    bool header_ok = recording_write_at_retry(&f, path, 4, &file_size, sizeof(file_size),
+                                              &io_retries) == 0;
+    header_ok = recording_write_at_retry(&f, path, WAV_DATA_OFFSET - 4, &total_bytes,
+                                         sizeof(total_bytes), &io_retries) == 0 &&
+                header_ok;
+    if (!header_ok) {
+        shell_error(shell, "WAV header patch failed after retries");
+        io_error = true;
+    }
     fs_close(&f);
 
 #if defined(CONFIG_IMU)
-    imu_sidecar_close(&imu_sc, shell);
+    if (imu_sidecar_close(&imu_sc, shell) != 0) {
+        io_error = true;
+    }
 #endif
 
     uint32_t dropped = (uint32_t)atomic_get(&s_capture_dropped);
@@ -1654,8 +1717,8 @@ static int record_wav_capture(const struct shell *shell, uint32_t duration_s, co
     if (stopped_early) {
         shell_print(shell, "Stopped early at %u of %u blocks", blocks_captured, total_blocks);
     }
-    shell_print(shell, "Wrote %u bytes of PCM to %s (%u blocks, %u dropped)", total_bytes, path,
-                blocks_captured, dropped);
+    shell_print(shell, "Wrote %u bytes of PCM to %s (%u blocks, %u dropped, %u io retries)",
+                total_bytes, path, blocks_captured, dropped, io_retries);
     if (dropped > 0) {
         shell_warn(shell, "%u blocks dropped - raise CONFIG_APP_CAPTURE_QUEUE_FRAMES", dropped);
     }
