@@ -1,15 +1,21 @@
 #include <animations/cpptest_v2_module.h>
+#include <animations/demo_wave_v2_module.h>
+#include <animations/hello_v2_module.h>
 #include <animations/plasma_v2_module.h>
 #include <animations/wasm_mvp_module.h>
 #include <extensions/wasm_mvp_runtime.h>
 #include <zephyr/ztest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <vector>
+
+#include "fault_v2_module.h"
 
 namespace {
 
@@ -108,6 +114,139 @@ void expectPlasmaFrame(const wasm_mvp_runtime::V2TickOutput& output, uint32_t ti
     zassert_true(output.cpuTimeUs <= CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS * 1000u);
     zassert_true(output.wallTimeUs <= CONFIG_APP_WASM3_MVP_WALL_BACKSTOP_MS * 1000u);
     TC_PRINT("plasma v2 tick: cpu %u us, wall %u us\n", output.cpuTimeUs, output.wallTimeUs);
+}
+
+int32_t demoWaveLegacyY(uint32_t phaseMs, uint32_t energyQ16, size_t x) {
+    constexpr float kTau = 6.2831853f;
+    const float energy = static_cast<float>(energyQ16) / 65535.0f;
+    const float amplitude = 2.0f + energy * 5.0f;
+    const float fx = static_cast<float>(x) / 40.0f;
+    const float time = static_cast<float>(phaseMs) * 0.001f;
+    const float offset = std::sin(fx * kTau + time * kTau * 0.25f) * amplitude;
+    return 6 + static_cast<int32_t>(offset);
+}
+
+void expectDemoWaveFrame(const wasm_mvp_runtime::V2TickOutput& output, uint32_t phaseMs,
+                         const wasm_mvp_runtime::V2TickInputs& inputs) {
+    const uint32_t color = inputs.params[1] & 0x00ffffffu;
+    const uint32_t dim = ((((color >> 16u) & 0xffu) / 3u) << 16u) |
+                         ((((color >> 8u) & 0xffu) / 3u) << 8u) | ((color & 0xffu) / 3u);
+    const uint32_t crest = (phaseMs / 40u) % 40u;
+    const bool beat = inputs.audioBeatMask != 0;
+    for (size_t x = 0; x < 40; ++x) {
+        if (beat && x == crest) {
+            for (size_t y = 0; y < 12; ++y) {
+                zassert_equal(output.pixels[y * 40 + x], 0x00ffffffu,
+                              "beat crest pixel (%zu,%zu) differs", x, y);
+            }
+            continue;
+        }
+
+        int32_t actualY = -1;
+        for (size_t y = 0; y < 12; ++y) {
+            if (output.pixels[y * 40 + x] == color) {
+                actualY = static_cast<int32_t>(y);
+            }
+        }
+        const int32_t expectedY = demoWaveLegacyY(phaseMs, inputs.audioDisplayQ16[0], x);
+        if (expectedY >= 0 && expectedY < 12) {
+            zassert_true(actualY >= 0 && std::abs(actualY - expectedY) <= 1,
+                         "wave column %zu expected near %d, got %d", x, expectedY, actualY);
+            if (actualY > 0) {
+                zassert_equal(output.pixels[(actualY - 1) * 40 + x], dim,
+                              "upper wave body differs at column %zu", x);
+            }
+            if (actualY + 1 < 12) {
+                zassert_equal(output.pixels[(actualY + 1) * 40 + x], dim,
+                              "lower wave body differs at column %zu", x);
+            }
+        }
+    }
+    zassert_equal(output.goodMoment, crest == 0u);
+    zassert_true(output.cpuTimeUs <= CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS * 1000u);
+    TC_PRINT("demo_wave v2 tick: cpu %u us, wall %u us\n", output.cpuTimeUs, output.wallTimeUs);
+}
+
+void setV2String(wasm_mvp_runtime::V2TickInputs& inputs, size_t slot, const char* value) {
+    auto& destination = inputs.paramStrings[slot];
+    size_t i = 0;
+    for (; i + 1 < destination.size() && value[i] != '\0'; ++i) {
+        destination[i] = value[i];
+    }
+    destination[i] = '\0';
+}
+
+size_t v2StringLength(const std::array<char, wasm_mvp_runtime::kV2StringParameterSize>& value) {
+    size_t length = 0;
+    while (length < value.size() && value[length] != '\0') {
+        ++length;
+    }
+    return length;
+}
+
+uint32_t v2StringSum(const std::array<char, wasm_mvp_runtime::kV2StringParameterSize>& value) {
+    uint32_t sum = 0;
+    for (size_t i = 0; i < value.size() && value[i] != '\0'; ++i) {
+        sum += static_cast<uint8_t>(value[i]);
+    }
+    return sum;
+}
+
+uint32_t helloReferencePixel(const wasm_mvp_runtime::V2TickInputs& inputs, uint32_t posMs,
+                             const std::array<uint32_t, 5>& glows, size_t x, size_t y) {
+    uint32_t length = static_cast<uint32_t>(v2StringLength(inputs.paramStrings[0]));
+    const uint32_t sum = v2StringSum(inputs.paramStrings[0]);
+    if (length == 0) {
+        length = 1;
+    }
+    const uint32_t color = inputs.params[1];
+    const uint32_t red = ((color >> 16u) & 0xffu) ^ ((sum * 37u) & 0xffu);
+    const uint32_t green = ((color >> 8u) & 0xffu) ^ ((sum * 101u) & 0xffu);
+    const uint32_t blue = (color & 0xffu) ^ ((sum * 197u) & 0xffu);
+    const uint32_t scan = (red << 16u) | (green << 8u) | blue;
+    const uint32_t dim = ((red / 2u) << 16u) | ((green / 2u) << 8u) | (blue / 2u);
+    int32_t tilt = inputs.accelMilli[0] / 1000;
+    tilt = tilt > 5 ? 5 : (tilt < -5 ? -5 : tilt);
+    const uint32_t base = (posMs / 50u) % 40u;
+    const uint32_t step = 40u / length;
+    const uint32_t delta = (static_cast<uint32_t>(x) + 40u - base) % 40u;
+    uint32_t pixel = 0;
+    if (y > 0 && y < 11 && delta % step == 0 && delta / step < length) {
+        pixel = static_cast<int32_t>(y) == 6 + tilt ? scan : dim;
+    }
+    if (y == 11) {
+        const uint32_t energy = std::min(inputs.audioDisplayQ16[x / 2], 65535u);
+        const uint32_t level = energy * 255u / 65535u;
+        pixel = (level << 16u) | (level << 8u);
+    }
+    if (y == 0 && (inputs.audioBeatMask & (1u << (x / 10u)))) {
+        pixel = 0x00ffffffu;
+    }
+    const bool marker = (glows[0] && x == 0 && y == 0) || (glows[1] && x == 0 && y == 11) ||
+                        (glows[2] && x == 39 && y == 0) || (glows[3] && x == 39 && y == 11) ||
+                        (glows[4] && x == 20 && y == 0);
+    return marker ? 0x00ffffffu : pixel;
+}
+
+void expectHelloFrame(const wasm_mvp_runtime::V2TickOutput& output,
+                      const wasm_mvp_runtime::V2TickInputs& inputs, uint32_t posMs,
+                      const std::array<uint32_t, 5>& glows) {
+    for (size_t y = 0; y < 12; ++y) {
+        for (size_t x = 0; x < 40; ++x) {
+            const size_t pixel = y * 40 + x;
+            zassert_equal(output.pixels[pixel], helloReferencePixel(inputs, posMs, glows, x, y),
+                          "hello pixel %zu differs", pixel);
+        }
+    }
+    zassert_equal(output.goodMoment, ((posMs / 50u) % 40u) == 0);
+    zassert_equal(output.diagnosticCount, 3);
+    zassert_equal(output.diagnostics[0].tag, 1);
+    zassert_equal(output.diagnostics[1].tag, 2);
+    zassert_equal(output.diagnostics[1].value, inputs.params[0]);
+    zassert_equal(output.diagnostics[2].tag, 3);
+    zassert_equal(output.diagnostics[2].value, v2StringSum(inputs.paramStrings[0]));
+    zassert_true(output.cpuTimeUs <= CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS * 1000u);
+    TC_PRINT("hello v2 tick: cpu %u us, wall %u us\n", output.cpuTimeUs, output.wallTimeUs);
 }
 
 K_THREAD_STACK_DEFINE(sConcurrentTickStack, 2048);
@@ -258,6 +397,110 @@ ZTEST(wasm_mvp_runtime, test_plasma_v2_matches_registry_effect_with_bounded_math
                   wasm_mvp_runtime::Result::Completed);
     expectPlasmaFrame(sV2Output, timeMs, inputs);
 
+    wasm_mvp_runtime::stop();
+}
+
+ZTEST(wasm_mvp_runtime, test_demo_wave_v2_matches_registry_effect_and_input_behavior) {
+    zassert_equal(
+        wasm_mvp_runtime::startV2(kDemoWaveV2Module, sizeof(kDemoWaveV2Module), deadline()),
+        wasm_mvp_runtime::Result::Completed);
+
+    wasm_mvp_runtime::V2TickInputs inputs;
+    inputs.params[0] = 50;
+    inputs.params[1] = 0x0020ff60;
+    uint32_t phaseMs = 0;
+    zassert_equal(wasm_mvp_runtime::tickV2(17, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    phaseMs = 17;
+    expectDemoWaveFrame(sV2Output, phaseMs, inputs);
+
+    inputs.params[0] = 100;
+    inputs.params[1] = 0x00e02080;
+    inputs.audioDisplayQ16[0] = 65535;
+    inputs.audioBeatMask = 0x0f;
+    zassert_equal(wasm_mvp_runtime::tickV2(25, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    phaseMs = 67;
+    expectDemoWaveFrame(sV2Output, phaseMs, inputs);
+
+    inputs.params[0] = 50;
+    inputs.audioBeatMask = 0;
+    zassert_equal(wasm_mvp_runtime::tickV2(7933, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    phaseMs = 0;
+    expectDemoWaveFrame(sV2Output, phaseMs, inputs);
+    wasm_mvp_runtime::stop();
+}
+
+ZTEST(wasm_mvp_runtime, test_hello_v2_matches_kitchen_sink_effect_with_safe_fault_params) {
+    zassert_equal(wasm_mvp_runtime::startV2(kHelloV2Module, sizeof(kHelloV2Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+
+    wasm_mvp_runtime::V2TickInputs inputs;
+    inputs.params[0] = 50;
+    inputs.params[1] = 0x0000ff80;
+    inputs.params[2] = 1;
+    inputs.params[3] = 1;
+    setV2String(inputs, 0, "HELLO");
+    inputs.accelMilli[0] = 4200;
+    inputs.audioBeatMask = 0x05;
+    inputs.buttonsPressed = 0x13;
+    for (size_t i = 0; i < inputs.audioDisplayQ16.size(); ++i) {
+        inputs.audioDisplayQ16[i] = static_cast<uint32_t>(i * 3000u);
+    }
+
+    std::array<uint32_t, 5> glows{};
+    for (size_t i = 0; i < glows.size(); ++i) {
+        if (inputs.buttonsPressed & (1u << i)) {
+            glows[i] = 500;
+        }
+        glows[i] = glows[i] > 17 ? glows[i] - 17 : 0;
+    }
+    zassert_equal(wasm_mvp_runtime::tickV2(17, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed,
+                  "legacy Crash/Hang parameter slots must be inert in the safe port");
+    zassert_equal(sV2Output.diagnostics[0].value, 17);
+    expectHelloFrame(sV2Output, inputs, 17, glows);
+
+    inputs.buttonsPressed = 0;
+    inputs.audioBeatMask = 0;
+    inputs.accelMilli[0] = -6100;
+    for (uint32_t& glow : glows) {
+        glow = glow > 483 ? glow - 483 : 0;
+    }
+    zassert_equal(wasm_mvp_runtime::tickV2(483, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_equal(sV2Output.diagnostics[0].value, 483);
+    expectHelloFrame(sV2Output, inputs, 500, glows);
+    wasm_mvp_runtime::stop();
+}
+
+ZTEST(wasm_mvp_runtime, test_v2_fault_fixtures_are_contained_then_hello_recovers) {
+    wasm_mvp_runtime::V2TickInputs inputs;
+    inputs.params[0] = 1;
+    zassert_equal(wasm_mvp_runtime::startV2(kFaultV2Module, sizeof(kFaultV2Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+    sV2Output.pixels[0] = 0x00abcdefu;
+    zassert_equal(wasm_mvp_runtime::tickV2(0, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Trap);
+    zassert_equal(sV2Output.pixels[0], 0x00abcdefu, "trapped v2 generation must not commit output");
+
+    inputs.params[0] = 2;
+    zassert_equal(wasm_mvp_runtime::startV2(kFaultV2Module, sizeof(kFaultV2Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+    const auto hangResult = wasm_mvp_runtime::tickV2(0, inputs, deadline(), sV2Output);
+    zassert_true(hangResult == wasm_mvp_runtime::Result::CpuBudgetExceeded ||
+                     hangResult == wasm_mvp_runtime::Result::WallBackstopExceeded,
+                 "v2 hang returned unexpected result %u", static_cast<unsigned int>(hangResult));
+
+    zassert_equal(wasm_mvp_runtime::startV2(kHelloV2Module, sizeof(kHelloV2Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+    inputs = {};
+    inputs.params[0] = 50;
+    inputs.params[1] = 0x0000ff80;
+    setV2String(inputs, 0, "HELLO");
+    zassert_equal(wasm_mvp_runtime::tickV2(17, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
     wasm_mvp_runtime::stop();
 }
 

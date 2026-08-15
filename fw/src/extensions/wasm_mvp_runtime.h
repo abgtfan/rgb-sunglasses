@@ -31,14 +31,45 @@ inline constexpr size_t kV2Width = 40;
 inline constexpr size_t kV2Height = 12;
 inline constexpr size_t kV2PixelCount = kV2Width * kV2Height;
 inline constexpr size_t kV2ParameterCount = 16;
+inline constexpr size_t kV2StringParameterCount = 4;
+inline constexpr size_t kV2StringParameterSize = 32;
+inline constexpr size_t kV2AudioBandCount = 4;
+inline constexpr size_t kV2AudioDisplayBucketCount = 20;
+inline constexpr size_t kV2ImuAxisCount = 3;
+inline constexpr size_t kV2DiagnosticCount = 4;
+
+enum class V2InputKind : uint32_t {
+    AudioBandQ16 = 0,
+    AudioDisplayQ16 = 1,
+    AudioBeatMask = 2,
+    ButtonsPressed = 3,
+    AccelMilli = 4,
+    GyroMilli = 5,
+    StringLength = 6,
+    StringByteSum = 7,
+};
 
 struct V2TickInputs {
     std::array<uint32_t, kV2ParameterCount> params{};
+    std::array<std::array<char, kV2StringParameterSize>, kV2StringParameterCount> paramStrings{};
+    std::array<int32_t, kV2ImuAxisCount> accelMilli{};
+    std::array<int32_t, kV2ImuAxisCount> gyroMilli{};
+    std::array<uint32_t, kV2AudioBandCount> audioBandQ16{};
+    std::array<uint32_t, kV2AudioDisplayBucketCount> audioDisplayQ16{};
+    uint32_t audioBeatMask = 0;
+    uint32_t buttonsPressed = 0;
+};
+
+struct V2Diagnostic {
+    uint32_t tag;
+    uint32_t value;
 };
 
 struct V2TickOutput {
     std::array<uint32_t, kV2PixelCount> pixels{};
     bool goodMoment = true;
+    std::array<V2Diagnostic, kV2DiagnosticCount> diagnostics{};
+    size_t diagnosticCount = 0;
     size_t arenaHighWater = 0;
     uint32_t cpuTimeUs = 0;
     uint32_t wallTimeUs = 0;
