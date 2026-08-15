@@ -1,6 +1,8 @@
 #include <animations/wasm_mvp_animation.h>
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
-#if defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
+#if defined(CONFIG_APP_WASM3_INPUT_DEBUG_PROTOTYPE)
+#include <animations/input_debug_v2_module.h>
+#elif defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
 #include <animations/fluid_v3_module.h>
 #else
 #include <animations/plasma_v2_module.h>
@@ -87,7 +89,10 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
     if (activationPending_) {
         activationPending_ = false;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
-#if defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
+#if defined(CONFIG_APP_WASM3_INPUT_DEBUG_PROTOTYPE)
+        const auto result =
+            wasm_mvp_runtime::startV2(kInputDebugV2Module, sizeof(kInputDebugV2Module), deadline);
+#elif defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
         const auto result =
             wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline);
 #else

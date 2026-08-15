@@ -13,7 +13,7 @@ migration targets.
 - Shipped community effects behaviorally ported: **2 of 2 (100%)**.
 
 All four original effects have behaviorally complete memoryless ports. The
-proto0 candidate now embeds `Fluid`, an older emulator effect, as the first
+stateful proto0 profile embeds `Fluid`, an older emulator effect, as the first
 stateful complex guest. Its WCSPH simulation, accelerometer gravity, four-band
 onset and impulse policy, collisions, density splat, palette construction, and
 frame emission all execute as Wasm bytecode. The host supplies bounded scalar
@@ -21,6 +21,16 @@ snapshots and accepts the same ordered native-RGB spans used by the memoryless
 profile. Physics-only ticks use an explicit bounded `retain_frame` import and
 publish the next complete guest-rendered frame after the staged simulation
 step. There is no native Fluid accelerator and no packed framebuffer.
+
+The currently deployed diagnostic build temporarily selects the pure-guest
+`Input Debug` module ahead of Fluid with
+`CONFIG_APP_WASM3_INPUT_DEBUG_PROTOTYPE=y`. The left 27 columns show the raw
+accelerometer X/Y projection as an eight-direction gravity arrow. A centered
+orange marker means gravity is mostly normal to the panel plane. The right side
+shows the peak of the 20 audio display buckets as a ten-row meter and flashes
+its top strip when any audio beat bit is set. The guest reads the input ABI and
+renders a complete frame every tick, with no smoothing or simulation state, so
+it isolates input acquisition and host-to-guest delivery from Fluid physics.
 
 `cpptest` remains the hardware-verified focused fixture. The firmware has one
 `APP_EXTENSION_RUNTIME` choice; proto0 selects Wasm3, so its generated
@@ -36,21 +46,35 @@ native `uint32_t` pixels; it is not packed to 24 bits.
 Both span imports write directly into that native framebuffer, so there is no
 packed-pixel decode in the render path.
 
-The focused QEMU suite passes 20 of 20 cases. The 500-particle Fluid guest
+The focused QEMU suite passes 21 of 21 cases. The 500-particle Fluid guest
 publishes its deterministic initial frame after 38 retained ticks, publishes a
 tilt-and-beat-reactive frame after 421 more ticks, peaks at 43.70 ms CPU and
 44.55 ms wall time, and uses 59,444 of the 65,536-byte Wasm3 arena. The suite
 also proves the 32 KiB fixed-memory admission rule, deterministic restart,
 initial-frame retention, guest trap and infinite-loop containment followed by
-recovery, and 1,000 reset and recreate cycles without arena drift.
+recovery, and 1,000 reset and recreate cycles without arena drift. The added
+input-debug case proves that changing accelerometer direction changes the
+arrow, audio level changes the meter, the beat mask changes the beat strip, and
+Z-only gravity produces the no-projection marker.
 
-The 500-particle capacity candidate is deployed and its app image is active and
-confirmed on proto0. It proves that the original particle envelope fits the
+The 500-particle capacity candidate was deployed and remains the memory-capacity
+baseline. It proved that the original particle envelope fits the
 bounded memory design and executes without weakening the 50 ms sandbox budget.
 It is not cadence-complete: the first post-deploy trace reported approximately
 96 to 226 missed 11.1 ms render intervals per five-second window. The deployed
 DFU package SHA-256 is
 `fe04db2f82501b0016c93836a22dd183f4927f41b55132823e5916b5e3963fd4`.
+
+The input-debug image is now active and confirmed on proto0 as app image
+`532707f8f23fb5ac7812fffa897b624ca129332b25c252a7db49906185b997a2`.
+Its deterministic guest is 3,306 bytes, has a 4,096-byte linked image inside
+the fixed 32 KiB page, and has module SHA-256
+`a24a162a277d26fa7f2db5f0d1c78da124e7b470a87da5ce809e095a249d37db`.
+`fw/scripts/build-input-debug-v2-module.mjs` regenerates it through the same
+LLVM 18 and fixed-page validation path as Fluid. The full app uses 844,380 of
+900,608 flash bytes and 385,440 of 450,560 RAM bytes. Its deployed DFU package
+SHA-256 is
+`3a0e0d50f08a68f18fb30b7f88b050f472a4edbb678c26521eee8e33274fad94`.
 
 ## Effect inventory
 

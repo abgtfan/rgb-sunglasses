@@ -2,6 +2,7 @@
 #include <animations/demo_wave_v2_module.h>
 #include <animations/fluid_v3_module.h>
 #include <animations/hello_v2_module.h>
+#include <animations/input_debug_v2_module.h>
 #include <animations/plasma_v2_module.h>
 #include <animations/wasm_mvp_module.h>
 #include <extensions/wasm_mvp_runtime.h>
@@ -519,6 +520,46 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
         runTick();
     }
     zassert_equal(frameHash(sV2Output), firstHash, "Fluid reset is not deterministic");
+    wasm_mvp_runtime::stop();
+}
+
+ZTEST(wasm_mvp_runtime, test_input_debug_v2_visualizes_imu_audio_and_beats) {
+    zassert_equal(
+        wasm_mvp_runtime::startV2(kInputDebugV2Module, sizeof(kInputDebugV2Module), deadline()),
+        wasm_mvp_runtime::Result::Completed);
+
+    wasm_mvp_runtime::V2TickInputs inputs;
+    inputs.accelMilli = {9810, 0, 0};
+    zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    const uint32_t rightHash = frameHash(sV2Output);
+    zassert_equal(sV2Output.pixels[6u * 40u + 20u], 0x0000ff60u,
+                  "positive X must point the arrow right");
+    zassert_equal(sV2Output.pixels[10u * 40u + 34u], 0u,
+                  "silent input must leave the meter empty");
+
+    inputs.accelMilli = {0, -9810, 0};
+    inputs.audioDisplayQ16[7] = 32768;
+    inputs.audioBeatMask = 1;
+    zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_not_equal(frameHash(sV2Output), rightHash, "rotated IMU input must change the frame");
+    zassert_equal(sV2Output.pixels[3u * 40u + 13u], 0x0000ff60u,
+                  "negative Y must point the arrow up");
+    zassert_equal(sV2Output.pixels[10u * 40u + 34u], 0x0000a0ffu,
+                  "half-scale audio must fill the lower meter rows");
+    zassert_equal(sV2Output.pixels[0u * 40u + 34u], 0x00ffffffu,
+                  "beat mask must illuminate the beat strip");
+
+    inputs.accelMilli = {0, 0, 9810};
+    inputs.audioDisplayQ16[7] = 65535;
+    inputs.audioBeatMask = 0;
+    zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_equal(sV2Output.pixels[6u * 40u + 13u], 0x00ff6000u,
+                  "gravity normal to the panel must show no projected direction");
+    zassert_equal(sV2Output.pixels[2u * 40u + 34u], 0x00ff20c0u,
+                  "full-scale audio must fill the meter with the high-level color");
     wasm_mvp_runtime::stop();
 }
 

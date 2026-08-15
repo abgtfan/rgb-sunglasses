@@ -15,8 +15,13 @@ import { spawnSync } from "node:child_process";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const fwRoot = resolve(scriptDir, "..");
-const sourcePath = join(fwRoot, "src/animations/fluid_v3.c");
-const headerPath = join(fwRoot, "src/animations/fluid_v3_module.h");
+const fixtureName = process.env.RGBX_FIXTURE_NAME ?? "Fluid";
+const fixtureSlug = process.env.RGBX_FIXTURE_SLUG ?? "fluid-v3";
+const sourceName = process.env.RGBX_MODULE_SOURCE ?? "fluid_v3.c";
+const headerName = process.env.RGBX_MODULE_HEADER ?? "fluid_v3_module.h";
+const headerSymbol = process.env.RGBX_MODULE_SYMBOL ?? "kFluidV3Module";
+const sourcePath = join(fwRoot, "src/animations", sourceName);
+const headerPath = join(fwRoot, "src/animations", headerName);
 const statefulMemorySize = 32 * 1024;
 
 function findClang18() {
@@ -38,7 +43,7 @@ function findClang18() {
     }
   }
   throw new Error(
-    "LLVM clang 18 is required for deterministic Fluid fixture generation; " +
+    `LLVM clang 18 is required for deterministic ${fixtureName} fixture generation; ` +
       "set RGBX_LLVM_CLANG to its path",
   );
 }
@@ -126,7 +131,7 @@ function linkedI32Global(bytes, wantedName) {
           if (kind === 3) {
             ++importedGlobals;
           }
-          throw new Error("Fluid fixture may import functions only");
+          throw new Error(`${fixtureName} fixture may import functions only`);
         }
         readU32(payload, state);
       }
@@ -137,7 +142,7 @@ function linkedI32Global(bytes, wantedName) {
         state.offset += 1;
         const opcode = payload[state.offset++];
         if (valueType !== 0x7f || opcode !== 0x41) {
-          throw new Error("Fluid fixture globals must use i32.const initializers");
+          throw new Error(`${fixtureName} fixture globals must use i32.const initializers`);
         }
         globals.push(readS32(payload, state));
         if (payload[state.offset++] !== 0x0b) {
@@ -226,7 +231,7 @@ function prepareStatefulModule(input) {
     } else if (id === 7) {
       payload = rewriteExports(payload);
     } else if (id === 9 || id === 11) {
-      throw new Error("Fluid fixture must not contain element or data segments");
+      throw new Error(`${fixtureName} fixture must not contain element or data segments`);
     }
     output.push(Buffer.from([id]), encodeU32(payload.length), payload);
   }
@@ -250,21 +255,21 @@ function makeHeader(moduleBytes, sha256) {
     "#include <cstddef>",
     "#include <cstdint>",
     "",
-    "// Pure-guest RGBX stateful profile form of fluid_v3.c. LLVM 18.1.8 emits",
+    `// Pure-guest RGBX stateful profile form of ${sourceName}. LLVM 18.1.8 emits`,
     "// a fixed one-page module; the deterministic post-link step selects Wasm3's",
     "// 32 KiB custom page, removes the unused table, and hides internal exports.",
-    "// All SPH simulation, audio policy, and rendering execute as Wasm bytecode.",
+    "// All effect logic and rendering execute as Wasm bytecode.",
     `// SHA-256: ${sha256}.`,
-    "inline constexpr uint8_t kFluidV3Module[] = {",
+    `inline constexpr uint8_t ${headerSymbol}[] = {`,
     ...rows,
     "};",
     "",
   ].join("\n");
 }
 
-const temporaryDir = mkdtempSync(join(tmpdir(), "rgbx-fluid-v3-"));
+const temporaryDir = mkdtempSync(join(tmpdir(), `rgbx-${fixtureSlug}-`));
 try {
-  const rawPath = join(temporaryDir, "fluid_v3.raw.wasm");
+  const rawPath = join(temporaryDir, `${fixtureSlug}.raw.wasm`);
   const clang = findClang18();
   const result = spawnSync(
     clang,
@@ -303,18 +308,26 @@ try {
   const heapBase = linkedI32Global(rawBytes, "__heap_base");
   if (heapBase > statefulMemorySize) {
     throw new Error(
-      `linked Fluid image needs ${heapBase} bytes, exceeding the ` +
+      `linked ${fixtureName} image needs ${heapBase} bytes, exceeding the ` +
         `${statefulMemorySize}-byte stateful page`,
     );
   }
   const moduleBytes = prepareStatefulModule(rawBytes);
   const sha256 = createHash("sha256").update(moduleBytes).digest("hex");
   const header = makeHeader(moduleBytes, sha256);
-  if (readFileSync(headerPath, "utf8") !== header) {
+  let currentHeader = "";
+  try {
+    currentHeader = readFileSync(headerPath, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      throw error;
+    }
+  }
+  if (currentHeader !== header) {
     writeFileSync(headerPath, header);
   }
   console.log(
-    `Fluid RGBX module: ${moduleBytes.length} bytes, linked image ${heapBase}/` +
+    `${fixtureName} RGBX module: ${moduleBytes.length} bytes, linked image ${heapBase}/` +
       `${statefulMemorySize} bytes, SHA-256 ${sha256}`,
   );
 } finally {

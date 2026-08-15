@@ -6,7 +6,7 @@
 // Pure-guest RGBX stateful profile form of fluid_v3.c. LLVM 18.1.8 emits
 // a fixed one-page module; the deterministic post-link step selects Wasm3's
 // 32 KiB custom page, removes the unused table, and hides internal exports.
-// All SPH simulation, audio policy, and rendering execute as Wasm bytecode.
+// All effect logic and rendering execute as Wasm bytecode.
 // SHA-256: ca13742e9d2330903884124353db8e59a9be143373d00538665353c20297f221.
 inline constexpr uint8_t kFluidV3Module[] = {
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x1f, 0x05, 0x60, 0x01, 0x7f, 0x01, 0x7f,
