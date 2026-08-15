@@ -216,14 +216,14 @@ config APP_WASM3_STATEFUL_PROTOTYPE
 	default n
 	depends on APP_WASM3_V2_PROTOTYPE
 	help
-	  Admits one fixed 16 KiB custom-page linear memory, f32 instructions, and
+	  Admits one fixed 32 KiB custom-page linear memory, f32 instructions, and
 	  no memory growth. This profile is for complex pure-Wasm guests such as
 	  Fluid; simulation and rendering remain guest bytecode, while the host ABI
 	  stays limited to bounded scalar inputs and native-framebuffer spans.
 
 config APP_WASM3_MVP_HEAP_SIZE
 	int "Fixed Wasm3 arena size (bytes)"
-	default 49152 if APP_WASM3_STATEFUL_PROTOTYPE
+	default 65536 if APP_WASM3_STATEFUL_PROTOTYPE
 	default 16384
 	range 8192 98304
 	depends on APP_WASM3_MVP

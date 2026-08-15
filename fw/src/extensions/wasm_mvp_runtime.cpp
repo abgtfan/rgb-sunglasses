@@ -44,7 +44,7 @@ constexpr char kV2SetLumaSpan8Import[] = "set_luma_span8";
 constexpr char kV2RetainFrameImport[] = "retain_frame";
 constexpr char kV2InitExport[] = "rgbx_init";
 constexpr uint32_t kMaxV2Globals = 8;
-constexpr uint32_t kStatefulPageSize = 16u * 1024u;
+constexpr uint32_t kStatefulPageSize = 32u * 1024u;
 constexpr uint32_t kMaxV2ParamCallsPerTick = 16;
 constexpr uint32_t kMaxV2InputCallsPerTick = 64;
 constexpr uint32_t kV2PixelsPerSpan = 8;
@@ -1064,6 +1064,9 @@ Result startV2(const uint8_t* module, size_t moduleSize, k_timepoint_t deadline)
     RuntimeLockGuard lock;
     stopLocked();
     sShared.profile = RuntimeProfile::V2;
+    // The host-owned framebuffer has an explicit black initial state, so a
+    // guest may retain it while incrementally constructing its first frame.
+    sShared.frameCommitted = true;
     return startLocked(module, moduleSize, deadline);
 }
 #endif

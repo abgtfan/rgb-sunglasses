@@ -9,10 +9,10 @@ set(FW_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../..)
 # These are ordinary Kconfig values in the firmware application. The focused
 # QEMU test compiles the same runtime source without importing the whole
 # product Kconfig tree, so keep its bounded test profile explicit here.
-set(CONFIG_APP_WASM3_MVP_HEAP_SIZE 49152)
+set(CONFIG_APP_WASM3_MVP_HEAP_SIZE 65536)
 set(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE 1)
 target_compile_definitions(app PRIVATE
-  CONFIG_APP_WASM3_MVP_HEAP_SIZE=49152
+  CONFIG_APP_WASM3_MVP_HEAP_SIZE=65536
   CONFIG_APP_WASM3_MVP=1
   CONFIG_APP_WASM3_MVP_COMPAT_TEST=1
   CONFIG_APP_WASM3_V2_PROTOTYPE=1

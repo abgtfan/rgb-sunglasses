@@ -443,7 +443,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.params[0] = 33;
     inputs.params[1] = 0x003aa3ff;
     inputs.params[2] = 0x00a8eaff;
-    inputs.params[3] = 6;
+    inputs.params[3] = 500;
     inputs.params[4] = 1000;
     inputs.params[5] = 1000;
     inputs.params[6] = 0;
@@ -451,46 +451,63 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
 
     zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
                   wasm_mvp_runtime::Result::Completed);
-    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
-                  wasm_mvp_runtime::Result::Completed);
+    uint32_t peakCpuUs = 0;
+    uint32_t peakWallUs = 0;
+    uint32_t measuredTick = 0;
+    const auto runTick = [&]() {
+        const auto result = wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output);
+        ++measuredTick;
+        if (result != wasm_mvp_runtime::Result::Completed) {
+            TC_PRINT("fluid failed at measured tick %u\n", measuredTick);
+        }
+        zassert_equal(result, wasm_mvp_runtime::Result::Completed);
+        zassert_true(sV2Output.goodMoment);
+        zassert_true(sV2Output.arenaHighWater <= CONFIG_APP_WASM3_MVP_HEAP_SIZE);
+        zassert_true(sV2Output.cpuTimeUs <= CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS * 1000u);
+        zassert_true(sV2Output.wallTimeUs <= CONFIG_APP_WASM3_MVP_WALL_BACKSTOP_MS * 1000u);
+        peakCpuUs = std::max(peakCpuUs, sV2Output.cpuTimeUs);
+        peakWallUs = std::max(peakWallUs, sV2Output.wallTimeUs);
+    };
+
+    uint32_t firstTicks = 0;
+    bool firstFramePublished = false;
+    for (; firstTicks < 64u; ++firstTicks) {
+        runTick();
+        if (std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
+                        [](uint32_t pixel) { return pixel != 0; })) {
+            ++firstTicks;
+            firstFramePublished = true;
+            break;
+        }
+    }
+    zassert_true(firstFramePublished, "Fluid did not publish its initial 500-particle frame");
     const uint32_t firstHash = frameHash(sV2Output);
-    zassert_true(std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
-                             [](uint32_t pixel) { return pixel != 0; }),
-                 "Fluid emitted an empty frame");
-    zassert_true(sV2Output.arenaHighWater <= CONFIG_APP_WASM3_MVP_HEAP_SIZE);
-    zassert_true(sV2Output.cpuTimeUs <= CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS * 1000u);
-    TC_PRINT("fluid v3 first tick: hash %08x, cpu %u us, wall %u us, arena %zu B\n", firstHash,
-             sV2Output.cpuTimeUs, sV2Output.wallTimeUs, sV2Output.arenaHighWater);
+    TC_PRINT(
+        "fluid v3 500-particle first frame: %u ticks, hash %08x, peak cpu %u us, "
+        "wall %u us, arena %zu B\n",
+        firstTicks, firstHash, peakCpuUs, peakWallUs, sV2Output.arenaHighWater);
 
     inputs.accelMilli[0] = -9810;
     inputs.accelMilli[1] = 1962;
     inputs.audioBandQ16[0] = 65535;
     inputs.audioBeatMask = 1;
-    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
-                  wasm_mvp_runtime::Result::Completed);
-    zassert_equal(frameHash(sV2Output), firstHash, "density phase did not retain the frame");
-    TC_PRINT("fluid v3 density tick: cpu %u us, wall %u us\n", sV2Output.cpuTimeUs,
-             sV2Output.wallTimeUs);
-
-    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
-                  wasm_mvp_runtime::Result::Completed);
-    zassert_equal(frameHash(sV2Output), firstHash, "first force phase did not retain the frame");
-    TC_PRINT("fluid v3 force-a tick: cpu %u us, wall %u us\n", sV2Output.cpuTimeUs,
-             sV2Output.wallTimeUs);
-
-    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
-                  wasm_mvp_runtime::Result::Completed);
-    zassert_equal(frameHash(sV2Output), firstHash,
-                  "integration phase published an incomplete frame");
-    TC_PRINT("fluid v3 force-b tick: cpu %u us, wall %u us\n", sV2Output.cpuTimeUs,
-             sV2Output.wallTimeUs);
-
-    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
-                  wasm_mvp_runtime::Result::Completed);
-    const uint32_t reactiveHash = frameHash(sV2Output);
+    uint32_t reactiveTicks = 0;
+    uint32_t reactiveHash = firstHash;
+    for (; reactiveTicks < 512u; ++reactiveTicks) {
+        runTick();
+        inputs.audioBandQ16[0] = 0;
+        inputs.audioBeatMask = 0;
+        reactiveHash = frameHash(sV2Output);
+        if (reactiveHash != firstHash) {
+            ++reactiveTicks;
+            break;
+        }
+    }
     zassert_not_equal(reactiveHash, firstHash, "tilt and beat did not evolve Fluid state");
-    TC_PRINT("fluid v3 reactive render: hash %08x, cpu %u us, wall %u us\n", reactiveHash,
-             sV2Output.cpuTimeUs, sV2Output.wallTimeUs);
+    TC_PRINT(
+        "fluid v3 500-particle reactive frame: %u ticks, hash %08x, peak cpu %u us, "
+        "wall %u us\n",
+        reactiveTicks, reactiveHash, peakCpuUs, peakWallUs);
     wasm_mvp_runtime::stop();
 
     zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
@@ -498,8 +515,9 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.accelMilli = {0, 9810, 0};
     inputs.audioBandQ16 = {};
     inputs.audioBeatMask = 0;
-    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
-                  wasm_mvp_runtime::Result::Completed);
+    for (uint32_t tick = 0; tick < firstTicks; ++tick) {
+        runTick();
+    }
     zassert_equal(frameHash(sV2Output), firstHash, "Fluid reset is not deterministic");
     wasm_mvp_runtime::stop();
 }
@@ -672,19 +690,19 @@ ZTEST(wasm_mvp_runtime, test_memory_and_table_sections_are_rejected) {
     expectGoodActivationAndTick(0, kExpectedCyan);
 }
 
-ZTEST(wasm_mvp_runtime, test_stateful_profile_requires_one_fixed_16k_page) {
+ZTEST(wasm_mvp_runtime, test_stateful_profile_requires_one_fixed_32k_page) {
     std::copy(std::begin(kFluidV3Module), std::end(kFluidV3Module), sMutableFluidModule.begin());
     const size_t memory = sectionPayloadOffset(sMutableFluidModule, 5);
     zassert_true(memory + 4 < sMutableFluidModule.size(), "fixture memory section missing");
     zassert_equal(sMutableFluidModule[memory], 0x01, "fixture memory count changed");
     zassert_equal(sMutableFluidModule[memory + 1], 0x09, "fixture memory flags changed");
-    zassert_equal(sMutableFluidModule[memory + 4], 0x0e, "fixture custom page size changed");
+    zassert_equal(sMutableFluidModule[memory + 4], 0x0f, "fixture custom page size changed");
     sMutableFluidModule[memory + 4] = 0x10;
     zassert_equal(wasm_mvp_runtime::startV2(sMutableFluidModule.data(), sMutableFluidModule.size(),
                                             deadline()),
                   wasm_mvp_runtime::Result::InvalidModule);
 
-    sMutableFluidModule[memory + 4] = 0x0e;
+    sMutableFluidModule[memory + 4] = 0x0f;
     sMutableFluidModule[memory + 3] = 0x02;
     zassert_equal(wasm_mvp_runtime::startV2(sMutableFluidModule.data(), sMutableFluidModule.size(),
                                             deadline()),

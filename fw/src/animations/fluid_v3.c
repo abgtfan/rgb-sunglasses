@@ -19,7 +19,14 @@ rgbx_retain_frame(void);
 #define PANEL_W 40
 #define PANEL_H 12
 #define MIN_PARTICLES 4
-#define MAX_PARTICLES 10
+#define MAX_PARTICLES 500
+/* Batches are measured against the 50 ms QEMU sandbox budget at MAX_PARTICLES. */
+#define RESET_BATCH 128u
+#define HASH_BATCH 128u
+#define DENSITY_BATCH 4u
+#define FORCE_BATCH 2u
+#define INTEGRATE_BATCH 64u
+#define RENDER_BATCH 16u
 #define GRID_W 27
 #define GRID_H 10
 #define GRID_CELLS (GRID_W * GRID_H)
@@ -34,6 +41,17 @@ rgbx_retain_frame(void);
 #define VISCOSITY 0.30f
 #define DAMPING 0.992f
 #define ELASTICITY 0.35f
+
+enum {
+    PHASE_RESET,
+    PHASE_HASH,
+    PHASE_DENSITY,
+    PHASE_FORCE,
+    PHASE_INTEGRATE,
+    PHASE_RENDER_CLEAR,
+    PHASE_RENDER_SPLAT,
+    PHASE_RENDER_EMIT,
+};
 
 typedef struct {
     float x;
@@ -74,6 +92,9 @@ static float step_dt;
 static float gravity_scale;
 static float force_gravity_x;
 static float force_gravity_y;
+static uint32_t work_index;
+static float pending_impulse[4];
+static float cycle_impulse[4];
 
 static inline float f_abs(float value) {
     return value < 0.0f ? -value : value;
@@ -113,11 +134,20 @@ static float random_range(float low, float high) {
     return low + (high - low) * unit;
 }
 
-static void reset_simulation(uint32_t count) {
+static void begin_reset(uint32_t count) {
     particle_count = count;
-    physics_phase = 3;
+    physics_phase = PHASE_RESET;
+    work_index = 0;
     rng_state = 0x00c0ffeeu;
-    for (uint32_t i = 0; i < count; ++i) {
+    initialized = 0;
+    for (uint32_t band = 0; band < 4u; ++band) {
+        pending_impulse[band] = 0.0f;
+        cycle_impulse[band] = 0.0f;
+    }
+}
+
+static void reset_simulation(uint32_t begin, uint32_t end) {
+    for (uint32_t i = begin; i < end; ++i) {
         particles[i].x = random_range(2.0f, 38.0f);
         particles[i].y = random_range(6.0f, 11.5f);
         particles[i].vx = 0.0f;
@@ -127,7 +157,6 @@ static void reset_simulation(uint32_t count) {
         force_x[i] = 0.0f;
         force_y[i] = 0.0f;
     }
-    initialized = 1;
 }
 
 static inline int grid_x(float x) {
@@ -140,7 +169,7 @@ static inline int grid_y(float y) {
     return cell < 0 ? 0 : (cell >= GRID_H ? GRID_H - 1 : cell);
 }
 
-static void rebuild_hash(void) {
+static void begin_hash(void) {
     ++current_grid_generation;
     if (current_grid_generation == 0u) {
         for (int i = 0; i < GRID_CELLS; ++i) {
@@ -148,7 +177,14 @@ static void rebuild_hash(void) {
         }
         current_grid_generation = 1u;
     }
-    for (uint32_t i = 0; i < particle_count; ++i) {
+    for (uint32_t band = 0; band < 4u; ++band) {
+        cycle_impulse[band] = pending_impulse[band];
+        pending_impulse[band] = 0.0f;
+    }
+}
+
+static void rebuild_hash(uint32_t begin, uint32_t end) {
+    for (uint32_t i = begin; i < end; ++i) {
         const int cell = grid_y(particles[i].y) * GRID_W + grid_x(particles[i].x);
         if (grid_generation[cell] != current_grid_generation) {
             grid_generation[cell] = current_grid_generation;
@@ -167,8 +203,8 @@ static inline float poly6(float distance_squared) {
     return POLY6 * t * t * t;
 }
 
-static void compute_density_pressure(void) {
-    for (uint32_t i = 0; i < particle_count; ++i) {
+static void compute_density_pressure(uint32_t begin, uint32_t end) {
+    for (uint32_t i = begin; i < end; ++i) {
         const Particle pi = particles[i];
         const int cx = grid_x(pi.x);
         const int cy = grid_y(pi.y);
@@ -269,9 +305,39 @@ static void project_nose(Particle* particle) {
     }
 }
 
-static void integrate(void) {
-    for (uint32_t i = 0; i < particle_count; ++i) {
+static void apply_particle_radial_impulse(Particle* particle, float center_x, float center_y,
+                                          float radius, float strength) {
+    if (strength <= 0.0f) {
+        return;
+    }
+    const float dx = particle->x - center_x;
+    const float dy = particle->y - center_y;
+    const float distance_squared = dx * dx + dy * dy;
+    if (distance_squared >= radius * radius || distance_squared == 0.0f) {
+        return;
+    }
+    const float distance = square_root(distance_squared);
+    const float impulse = strength * (1.0f - distance / radius);
+    particle->vx += impulse * dx / distance;
+    particle->vy += impulse * dy / distance;
+}
+
+static void apply_particle_impulses(Particle* particle) {
+    if (cycle_impulse[0] > 0.0f && particle->y >= 7.92f && particle->y <= 12.0f) {
+        particle->vy -= cycle_impulse[0];
+    }
+    if (cycle_impulse[1] > 0.0f && particle->y >= 6.0f && particle->y <= 10.2f) {
+        particle->vy -= cycle_impulse[1];
+    }
+    apply_particle_radial_impulse(particle, 20.0f, 6.0f, 4.0f, cycle_impulse[2]);
+    apply_particle_radial_impulse(particle, 2.5f, 2.5f, 2.0f, cycle_impulse[3]);
+    apply_particle_radial_impulse(particle, 37.5f, 2.5f, 2.0f, cycle_impulse[3]);
+}
+
+static void integrate(uint32_t begin, uint32_t end) {
+    for (uint32_t i = begin; i < end; ++i) {
         Particle* particle = &particles[i];
+        apply_particle_impulses(particle);
         const float inverse_density = 1.0f / f_max(density[i], 0.000001f);
         particle->vx = (particle->vx + step_dt * force_x[i] * inverse_density) * DAMPING;
         particle->vy = (particle->vy + step_dt * force_y[i] * inverse_density) * DAMPING;
@@ -295,47 +361,19 @@ static void integrate(void) {
     }
 }
 
-static void radial_impulse(float center_x, float center_y, float radius, float strength) {
-    const float maximum_distance_squared = radius * radius;
-    for (uint32_t i = 0; i < particle_count; ++i) {
-        Particle* particle = &particles[i];
-        const float dx = particle->x - center_x;
-        const float dy = particle->y - center_y;
-        const float distance_squared = dx * dx + dy * dy;
-        if (distance_squared >= maximum_distance_squared || distance_squared == 0.0f) {
-            continue;
-        }
-        const float distance = square_root(distance_squared);
-        const float impulse = strength * (1.0f - distance / radius);
-        particle->vx += impulse * dx / distance;
-        particle->vy += impulse * dy / distance;
-    }
-}
-
-static void vertical_impulse(float minimum_y, float maximum_y, float strength) {
-    for (uint32_t i = 0; i < particle_count; ++i) {
-        if (particles[i].y >= minimum_y && particles[i].y <= maximum_y) {
-            particles[i].vy -= strength;
-        }
-    }
-}
-
 static void apply_band_impulse(uint32_t band, float energy, float beat_scale) {
     float strength;
     if (band == 0u) {
         strength = f_clamp(1.5f + 10.0f * energy, 0.8f, 3.5f) * beat_scale;
-        vertical_impulse(7.92f, 12.0f, strength);
     } else if (band == 1u) {
         strength = f_clamp(1.2f + 9.0f * energy, 0.6f, 3.0f) * beat_scale;
-        vertical_impulse(6.0f, 10.2f, strength * 0.8f);
+        strength *= 0.8f;
     } else if (band == 2u) {
         strength = f_clamp(1.0f + 8.0f * energy, 0.5f, 2.5f) * beat_scale;
-        radial_impulse(20.0f, 6.0f, 4.0f, strength);
     } else {
         strength = f_clamp(0.5f + 2.5f * energy, 0.3f, 1.2f) * beat_scale;
-        radial_impulse(2.5f, 2.5f, 2.0f, strength);
-        radial_impulse(37.5f, 2.5f, 2.0f, strength);
     }
+    pending_impulse[band] = f_max(pending_impulse[band], strength);
 }
 
 static uint16_t splat_weight(int dx, int dy) {
@@ -353,11 +391,14 @@ static uint16_t splat_weight(int dx, int dy) {
     return x == 0 ? 17 : (x == 1 ? 14 : (x == 2 ? 8 : 3));
 }
 
-static void rebuild_render_density(void) {
+static void clear_render_density(void) {
     for (uint32_t i = 0; i < sizeof(render_density.words) / sizeof(render_density.words[0]); ++i) {
         render_density.words[i] = 0;
     }
-    for (uint32_t i = 0; i < particle_count; ++i) {
+}
+
+static void rebuild_render_density(uint32_t begin, uint32_t end) {
+    for (uint32_t i = begin; i < end; ++i) {
         int center_x = (int)particles[i].x;
         int center_y = (int)particles[i].y;
         center_x = center_x >= PANEL_W ? PANEL_W - 1 : center_x;
@@ -428,7 +469,8 @@ static void emit_frame(uint32_t base, uint32_t highlight, uint32_t music_mix, ui
 
 __attribute__((export_name("rgbx_init"))) void rgbx_init(void) {
     initialized = 0;
-    physics_phase = 3;
+    physics_phase = PHASE_RESET;
+    work_index = 0;
     current_grid_generation = 0;
     music_energy = 0.0f;
     smooth_gravity_x = 0.0f;
@@ -438,6 +480,8 @@ __attribute__((export_name("rgbx_init"))) void rgbx_init(void) {
         band_baseline[band] = 0.0f;
         band_cooldown[band] = 0;
         band_glow[band] = 0;
+        pending_impulse[band] = 0.0f;
+        cycle_impulse[band] = 0.0f;
     }
 }
 
@@ -453,7 +497,9 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
     step_dt = (float)step_ms / 1000.0f;
     gravity_scale = 6.0f * (float)gravity_x1000 / 1000.0f;
     if (!initialized || particle_count != requested_particles) {
-        reset_simulation(requested_particles);
+        if (particle_count != requested_particles || work_index == 0u) {
+            begin_reset(requested_particles);
+        }
     }
 
     const float accel_x = (float)(int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 0);
@@ -498,30 +544,73 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
     music_energy = music_energy * 0.90f + total_energy * 0.10f;
 
     uint32_t render_now = 0u;
-    if (physics_phase == 0u) {
-        rebuild_hash();
-        compute_density_pressure();
+    uint32_t end;
+    if (physics_phase == PHASE_RESET) {
+        end = u32_clamp(work_index + RESET_BATCH, 0u, particle_count);
+        reset_simulation(work_index, end);
+        work_index = end;
+        if (work_index == particle_count) {
+            initialized = 1;
+            work_index = 0u;
+            physics_phase = PHASE_RENDER_CLEAR;
+        }
+    } else if (physics_phase == PHASE_HASH) {
+        if (work_index == 0u) {
+            begin_hash();
+        }
+        end = u32_clamp(work_index + HASH_BATCH, 0u, particle_count);
+        rebuild_hash(work_index, end);
+        work_index = end;
+        if (work_index == particle_count) {
+            work_index = 0u;
+            physics_phase = PHASE_DENSITY;
+        }
         force_gravity_x = smooth_gravity_x;
         force_gravity_y = smooth_gravity_y;
-        physics_phase = 1u;
-    } else if (physics_phase == 1u) {
-        compute_forces(0u, (particle_count + 1u) / 2u, force_gravity_x, force_gravity_y);
-        physics_phase = 2u;
-    } else if (physics_phase == 2u) {
-        compute_forces((particle_count + 1u) / 2u, particle_count, force_gravity_x,
-                       force_gravity_y);
-        integrate();
-        physics_phase = 3u;
+    } else if (physics_phase == PHASE_DENSITY) {
+        end = u32_clamp(work_index + DENSITY_BATCH, 0u, particle_count);
+        compute_density_pressure(work_index, end);
+        work_index = end;
+        if (work_index == particle_count) {
+            work_index = 0u;
+            physics_phase = PHASE_FORCE;
+        }
+    } else if (physics_phase == PHASE_FORCE) {
+        end = u32_clamp(work_index + FORCE_BATCH, 0u, particle_count);
+        compute_forces(work_index, end, force_gravity_x, force_gravity_y);
+        work_index = end;
+        if (work_index == particle_count) {
+            work_index = 0u;
+            physics_phase = PHASE_INTEGRATE;
+        }
+    } else if (physics_phase == PHASE_INTEGRATE) {
+        end = u32_clamp(work_index + INTEGRATE_BATCH, 0u, particle_count);
+        integrate(work_index, end);
+        work_index = end;
+        if (work_index == particle_count) {
+            work_index = 0u;
+            physics_phase = PHASE_RENDER_CLEAR;
+        }
+    } else if (physics_phase == PHASE_RENDER_CLEAR) {
+        clear_render_density();
+        work_index = 0u;
+        physics_phase = PHASE_RENDER_SPLAT;
+    } else if (physics_phase == PHASE_RENDER_SPLAT) {
+        end = u32_clamp(work_index + RENDER_BATCH, 0u, particle_count);
+        rebuild_render_density(work_index, end);
+        work_index = end;
+        if (work_index == particle_count) {
+            work_index = 0u;
+            physics_phase = PHASE_RENDER_EMIT;
+        }
     } else {
-        physics_phase = 0u;
+        physics_phase = PHASE_HASH;
         render_now = 1u;
     }
     if (!render_now) {
         rgbx_retain_frame();
         return;
     }
-    rebuild_render_density();
-
     const uint32_t music_mix =
         (uint32_t)(f_clamp(music_energy * 2.0f * beat_scale, 0.0f, 1.0f) * 255.0f);
     const uint32_t accent_strength =

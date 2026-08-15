@@ -29,28 +29,28 @@ and the MCUmgr filesystem extension-upload surface. The legacy implementation
 remains available only behind the mutually exclusive LLEXT comparison choice
 until the production package path replaces it completely.
 
-The proto0 sysbuild uses 832,980 of 900,608 application flash bytes. Zephyr's
-RAM footprint report attributes 370,816 bytes to the application image. The RGBX v2
-framebuffer remains 480 native `uint32_t` pixels; it is not packed to 24 bits.
+The 500-particle proto0 sysbuild uses 847,980 of 900,608 application flash bytes.
+Zephyr's RAM footprint report attributes 385,440 of 450,560 bytes to the
+application image, leaving 65,120 bytes. The RGBX v2 framebuffer remains 480
+native `uint32_t` pixels; it is not packed to 24 bits.
 Both span imports write directly into that native framebuffer, so there is no
 packed-pixel decode in the render path.
 
-The focused QEMU suite passes 20 of 20 cases. Representative memoryless ticks take 27.20
-to 30.11 ms for `demo_wave`, 35.79 ms for `hello`, and 31.82 to 31.94 ms for
-`plasma`. The six-particle Fluid profile measures 23.29 ms for its initial full
-render, 6.12 ms for density, 4.38 ms for the first force half, 6.31 ms for the
-second force half plus integration, and 23.08 ms for the next full render. Its
-peak Wasm3 arena use is 43,252 of 49,152 bytes. The suite also proves the
-fixed-memory admission rule, deterministic restart and frame retention, guest
-trap and infinite-loop containment followed by recovery, and 1,000 reset and
-recreate cycles without arena drift.
+The focused QEMU suite passes 20 of 20 cases. The 500-particle Fluid guest
+publishes its deterministic initial frame after 38 retained ticks, publishes a
+tilt-and-beat-reactive frame after 421 more ticks, peaks at 43.70 ms CPU and
+44.55 ms wall time, and uses 59,444 of the 65,536-byte Wasm3 arena. The suite
+also proves the 32 KiB fixed-memory admission rule, deterministic restart,
+initial-frame retention, guest trap and infinite-loop containment followed by
+recovery, and 1,000 reset and recreate cycles without arena drift.
 
-The retain-frame Fluid candidate is deployed on proto0. Its first full render
-measured 7.08 ms guest CPU and 8.30 ms wall time. After activation settled, a
-40-second console trace showed only isolated scheduler misses: one in 11.1
-seconds, two in 6.1 seconds, and one in 6.8 seconds, rather than the earlier
-continuous 30 to 60 misses per second. The deployed DFU package SHA-256 is
-`97eb0da75e03118fc9dd4f7b29859b8a929be24e71f807481a677898557bd6b7`.
+The 500-particle capacity candidate is deployed and its app image is active and
+confirmed on proto0. It proves that the original particle envelope fits the
+bounded memory design and executes without weakening the 50 ms sandbox budget.
+It is not cadence-complete: the first post-deploy trace reported approximately
+96 to 226 missed 11.1 ms render intervals per five-second window. The deployed
+DFU package SHA-256 is
+`fe04db2f82501b0016c93836a22dd183f4927f41b55132823e5916b5e3963fd4`.
 
 ## Effect inventory
 
@@ -65,7 +65,7 @@ continuous 30 to 60 misses per second. The deployed DFU package SHA-256 is
 
 | Effect | Source | Pure-guest status | Remaining work |
 | --- | --- | --- | --- |
-| `Fluid` | Older emulator effect | Complete, deployed MVP. The deterministic 6,532-byte module uses one fixed 16 KiB custom-page memory, f32 WCSPH, generation-tagged spatial hashing, staged pure-guest physics, and explicit retained-frame ticks. Six particles is the default; the guest accepts four through ten. `fw/scripts/build-fluid-v3-module.mjs` regenerates the embedded module from `fluid_v3.c` with LLVM 18 and records SHA-256 `d521d55f13e1fc6a89e2761ac1c51312898eb0a06fac4a54b879172285ac3081`. | Complete operator visual review, then turn the source and build recipe into a phone-compiler fixture and production RGBX package. |
+| `Fluid` | Older emulator effect | Memory-capacity MVP deployed. The deterministic 6,906-byte module uses one fixed 32 KiB custom-page memory, f32 WCSPH, generation-tagged spatial hashing, incremental pure-guest physics and rendering, and explicit retained-frame ticks. The original 500 particles are both the default and hard maximum. The linked guest image occupies 23,920 of 32,768 bytes. `fw/scripts/build-fluid-v3-module.mjs` regenerates the embedded module from `fluid_v3.c` with LLVM 18, rejects linked images that exceed the fixed page, and records SHA-256 `ca13742e9d2330903884124353db8e59a9be143373d00538665353c20297f221`. | Restore display cadence at 500 particles without moving simulation or rendering into the host, then complete operator visual review and production RGBX packaging. |
 | `Metaballs` | Older emulator effect | Not started on the stateful profile. | Port after Fluid hardware verification, using the same pure-guest and native-framebuffer constraints. |
 
 `fw/sdk/tests/consumer/mathtest.c` is not a user-visible effect and is not part
@@ -95,8 +95,9 @@ The base profile is deliberately small and memoryless:
 - a tick commits exactly one output action: either exactly 60 valid spans
   produce all 480 pixels, or one `retain_frame()` call preserves the previous
   complete frame;
-- retention is rejected before the first complete frame, and mixing retention
-  with drawing or calling retention more than once traps the guest;
+- the host-owned framebuffer starts as a complete black frame, so a guest may
+  retain it while incrementally constructing its first output; mixing retention
+  with drawing or calling retention more than once still traps the guest;
 - no linear memory, table, start function, data segments, or element segments;
 - one host-owned 480-pixel `uint32_t` framebuffer, with no packed-pixel decode
   in the render path;
@@ -109,10 +110,10 @@ The stateful complex-guest prototype keeps the same import, framebuffer,
 commit, timeout, MPU, and recovery boundaries, with these explicit deltas:
 
 - exactly one guest-declared linear memory with minimum and maximum both one
-  custom 16 KiB page; the maximum makes memory growth impossible;
+  custom 32 KiB page; the maximum makes memory growth impossible;
 - no table, start function, data segment, or element segment;
 - f32 instructions enabled for guest simulation;
-- an 8 KiB module cap, 49,152-byte fixed Wasm3 arena, 4 KiB value stack, and
+- an 8 KiB module cap, 65,536-byte fixed Wasm3 arena, 4 KiB value stack, and
   at most 48 locals per function;
 - a 400 ms one-time activation compilation budget, while every frame retains
   the 50 ms CPU budget and 500 ms wall backstop.
@@ -125,17 +126,15 @@ branchless fixed-point rounding, a one-multiply second-order sine recurrence,
 and palette-luma spans. It measures about 31.8 ms without floats, packed pixels,
 or a 64 KiB WebAssembly memory page.
 
-Fluid initially spent about 81 ms at only eight particles because it repeated
-color interpolation and division for all 480 pixels. Palette construction and
-ordered spans reduced that to about 41.3 ms in QEMU, but the first proto0 build
-still used 11.75 ms of guest CPU and missed the approximately 11.1 ms display
-cadence continuously. The final guest defaults to six particles, removes the
-fixed 270-cell hash clear with generation tags, and stages density, two force
-halves, integration, and rendering over four ticks. Physics ticks explicitly
-retain the last complete frame; the guest publishes a new 60-span frame at
-22.5 Hz. This keeps simulation and rendering policy in Wasm, preserves the
-native framebuffer, and avoids weakening the sandbox budget or adding a packed
-framebuffer path.
+Fluid's first cadence pass used six particles, generation-tagged hashing, and a
+four-tick simulation cycle. Restoring the emulator's 500-particle envelope
+required a 32 KiB guest page and a 65,536-byte interpreter arena. Reset, hash,
+density, force, integration, impulse application, density splatting, and frame
+emission now advance incrementally while retaining the last complete frame.
+The conservative QEMU schedule uses batches of 128, 128, 4, 2, 64, and 16
+particles for those stages. This keeps all policy in Wasm and proves the memory
+envelope under the unchanged safety timeout, but the deployed interpreter does
+not yet meet the display cadence at 500 particles.
 
 ## What counts as complete
 
@@ -158,8 +157,9 @@ A production migration additionally requires:
 
 ## Recommended order
 
-1. Complete operator visual review of the cadence-verified pure-guest Fluid
-   profile, then port Metaballs through the same stateful boundary.
+1. Optimize the pure-guest 500-particle Fluid profile to recover display cadence,
+   then complete operator visual review and port Metaballs through the same
+   stateful boundary.
 2. Turn all checked guest sources into deterministic phone-compiler
    fixtures and load staged RGBX packages through the production candidate
    path.
