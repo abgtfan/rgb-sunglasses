@@ -532,9 +532,9 @@ ZTEST(wasm_mvp_runtime, test_input_debug_v2_visualizes_imu_audio_and_beats) {
     inputs.accelMilli = {9810, 0, 0};
     zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),
                   wasm_mvp_runtime::Result::Completed);
-    const uint32_t rightHash = frameHash(sV2Output);
-    zassert_equal(sV2Output.pixels[6u * 40u + 20u], 0x0000ff60u,
-                  "positive X must point the arrow right");
+    const uint32_t downHash = frameHash(sV2Output);
+    zassert_equal(sV2Output.pixels[9u * 40u + 13u], 0x0000ff60u,
+                  "worn-upright positive sensor X must point down on the display");
     zassert_equal(sV2Output.pixels[10u * 40u + 34u], 0u,
                   "silent input must leave the meter empty");
 
@@ -543,9 +543,9 @@ ZTEST(wasm_mvp_runtime, test_input_debug_v2_visualizes_imu_audio_and_beats) {
     inputs.audioBeatMask = 1;
     zassert_equal(wasm_mvp_runtime::tickV2(11, inputs, deadline(), sV2Output),
                   wasm_mvp_runtime::Result::Completed);
-    zassert_not_equal(frameHash(sV2Output), rightHash, "rotated IMU input must change the frame");
-    zassert_equal(sV2Output.pixels[3u * 40u + 13u], 0x0000ff60u,
-                  "negative Y must point the arrow up");
+    zassert_not_equal(frameHash(sV2Output), downHash, "rotated IMU input must change the frame");
+    zassert_equal(sV2Output.pixels[6u * 40u + 20u], 0x0000ff60u,
+                  "negative sensor Y must point right in the display frame");
     zassert_equal(sV2Output.pixels[10u * 40u + 34u], 0x0000a0ffu,
                   "half-scale audio must fill the lower meter rows");
     zassert_equal(sV2Output.pixels[0u * 40u + 34u], 0x00ffffffu,

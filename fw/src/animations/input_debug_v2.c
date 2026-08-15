@@ -118,14 +118,21 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t dt_ms) {
     /* Required by the v2 ABI profile. Reading the reserved slot also proves
      * that the standard parameter import is linked, without affecting output. */
     (void)rgbx_param_u32(0);
-    const int32_t accel_x = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 0);
-    const int32_t accel_y = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 1);
-    const int32_t abs_x = iabs(accel_x);
-    const int32_t abs_y = iabs(accel_y);
-    const int32_t projection = imax(abs_x, abs_y);
+    const int32_t accel_up = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 0);
+    const int32_t accel_left = (int32_t)rgbx_input_u32(INPUT_ACCEL_MILLI, 1);
+
+    /* Proto0's raw IMU +X points toward the crown and +Y toward the wearer's
+     * left. An accelerometer at rest measures proper acceleration opposite
+     * physical gravity. In the front-facing display frame, down is therefore
+     * +accel_up and screen-right is -accel_left. */
+    const int32_t screen_right = -accel_left;
+    const int32_t screen_down = accel_up;
+    const int32_t abs_right = iabs(screen_right);
+    const int32_t abs_down = iabs(screen_down);
+    const int32_t projection = imax(abs_right, abs_down);
     frame_has_projection = projection >= 500;
-    frame_dir_x = abs_x * 2 < abs_y ? 0 : (accel_x < 0 ? -1 : 1);
-    frame_dir_y = abs_y * 2 < abs_x ? 0 : (accel_y < 0 ? -1 : 1);
+    frame_dir_x = abs_right * 2 < abs_down ? 0 : (screen_right < 0 ? -1 : 1);
+    frame_dir_y = abs_down * 2 < abs_right ? 0 : (screen_down < 0 ? -1 : 1);
 
     uint32_t peak = 0;
     for (uint32_t bucket = 0; bucket < 20u; ++bucket) {

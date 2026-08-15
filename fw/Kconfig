@@ -227,7 +227,8 @@ config APP_WASM3_INPUT_DEBUG_PROTOTYPE
 	depends on APP_WASM3_STATEFUL_PROTOTYPE
 	help
 	  Selects a pure-Wasm diagnostic guest instead of Fluid. The left
-	  side displays the accelerometer X/Y projection as a gravity arrow. The
+	  side maps the accelerometer X/Y projection into the worn display frame as
+	  a gravity arrow. The
 	  right side displays peak audio volume and flashes on detected beats.
 	  Disable this option to return to the profile's normal embedded effect.
 
