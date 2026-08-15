@@ -441,10 +441,10 @@ ZTEST(wasm_mvp_runtime, test_plasma_v2_matches_registry_effect_with_bounded_math
 
 ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_guest) {
     wasm_mvp_runtime::V2TickInputs inputs;
-    inputs.params[0] = 33;
+    inputs.params[0] = 200;
     inputs.params[1] = 0x003aa3ff;
     inputs.params[2] = 0x00a8eaff;
-    inputs.params[3] = 500;
+    inputs.params[3] = 128;
     inputs.params[4] = 1000;
     inputs.params[5] = 1000;
     inputs.params[6] = 0;
@@ -472,21 +472,29 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
 
     uint32_t firstTicks = 0;
     bool firstFramePublished = false;
-    for (; firstTicks < 64u; ++firstTicks) {
+    for (; firstTicks < 24u; ++firstTicks) {
         runTick();
-        if (std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
-                        [](uint32_t pixel) { return pixel != 0; })) {
+        if (sV2Output.frameCommitted) {
             ++firstTicks;
             firstFramePublished = true;
             break;
         }
     }
-    zassert_true(firstFramePublished, "Fluid did not publish its initial 500-particle frame");
+    zassert_true(firstFramePublished, "Fluid did not publish its initial real-time frame");
+    zassert_true(std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
+                            [](uint32_t pixel) { return pixel != 0; }),
+                 "Fluid marked a retained black frame as newly published");
     const uint32_t firstHash = frameHash(sV2Output);
     TC_PRINT(
-        "fluid v3 500-particle first frame: %u ticks, hash %08x, peak cpu %u us, "
+        "fluid v3 128-particle coarse-grid first frame: %u ticks, hash %08x, peak cpu %u us, "
         "wall %u us, arena %zu B\n",
         firstTicks, firstHash, peakCpuUs, peakWallUs, sV2Output.arenaHighWater);
+
+    runTick();
+    zassert_false(sV2Output.frameCommitted,
+                  "Fluid retained physics tick was reported as a new frame");
+    zassert_equal(frameHash(sV2Output), firstHash,
+                  "Fluid retained physics tick changed the committed frame");
 
     inputs.accelMilli[0] = -9810;
     inputs.accelMilli[1] = 1962;
@@ -494,19 +502,19 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.audioBeatMask = 1;
     uint32_t reactiveTicks = 0;
     uint32_t reactiveHash = firstHash;
-    for (; reactiveTicks < 512u; ++reactiveTicks) {
+    for (; reactiveTicks < 24u; ++reactiveTicks) {
         runTick();
         inputs.audioBandQ16[0] = 0;
         inputs.audioBeatMask = 0;
         reactiveHash = frameHash(sV2Output);
-        if (reactiveHash != firstHash) {
+        if (sV2Output.frameCommitted && reactiveHash != firstHash) {
             ++reactiveTicks;
             break;
         }
     }
     zassert_not_equal(reactiveHash, firstHash, "tilt and beat did not evolve Fluid state");
     TC_PRINT(
-        "fluid v3 500-particle reactive frame: %u ticks, hash %08x, peak cpu %u us, "
+        "fluid v3 128-particle coarse-grid reactive frame: %u ticks, hash %08x, peak cpu %u us, "
         "wall %u us\n",
         reactiveTicks, reactiveHash, peakCpuUs, peakWallUs);
     wasm_mvp_runtime::stop();
@@ -520,6 +528,24 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
         runTick();
     }
     zassert_equal(frameHash(sV2Output), firstHash, "Fluid reset is not deterministic");
+    wasm_mvp_runtime::stop();
+
+    inputs.params[3] = 500;
+    zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+    bool ceilingFramePublished = false;
+    for (uint32_t tick = 0; tick < 24u; ++tick) {
+        runTick();
+        if (sV2Output.frameCommitted) {
+            ceilingFramePublished = true;
+            break;
+        }
+    }
+    zassert_true(ceilingFramePublished, "Fluid did not publish its 500-particle ceiling frame");
+    zassert_true(std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
+                            [](uint32_t pixel) { return pixel != 0; }),
+                 "Fluid capacity path reported publication before rendering");
+    zassert_true(sV2Output.arenaHighWater <= CONFIG_APP_WASM3_MVP_HEAP_SIZE);
     wasm_mvp_runtime::stop();
 }
 

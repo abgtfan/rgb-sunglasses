@@ -1165,6 +1165,10 @@ Result tickV2(uint32_t dtMs, const V2TickInputs& inputs, k_timepoint_t deadline,
     if (result == Result::Completed && sShared.completedGeneration == generation &&
         sShared.status == SharedStatus::TickCompleted) {
         std::memcpy(output.pixels.data(), sShared.pixels, sizeof(sShared.pixels));
+        // frameCommitted in the mailbox means that a complete host-owned frame
+        // exists and may be retained. Report whether this tick published a new
+        // frame separately, otherwise every retained tick looks like a publish.
+        output.frameCommitted = sShared.setSpanCallCount == kV2SpanCallsPerTick;
         output.goodMoment = sShared.goodMoment != 0;
         output.diagnosticCount = sShared.diagnosticCount;
         std::memcpy(output.diagnostics.data(), sShared.diagnostics,

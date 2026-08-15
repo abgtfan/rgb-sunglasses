@@ -50,6 +50,11 @@ void WasmMvpAnimation::setImuSource(AnimationImuSource* source) {
 void WasmMvpAnimation::init() {
     elapsedMs_ = 0;
     metricsReported_ = false;
+    cadenceReported_ = false;
+    cadenceTickCount_ = 0;
+    cadenceFrameCount_ = 0;
+    cadencePeakCpuUs_ = 0;
+    cadenceStartMs_ = 0;
 }
 
 void WasmMvpAnimation::setActive(bool active) {
@@ -59,6 +64,7 @@ void WasmMvpAnimation::setActive(bool active) {
         activationPending_ = false;
         ready_ = false;
         metricsReported_ = false;
+        cadenceReported_ = false;
         return;
     }
 
@@ -66,6 +72,11 @@ void WasmMvpAnimation::setActive(bool active) {
     activationPending_ = true;
     ready_ = false;
     metricsReported_ = false;
+    cadenceReported_ = false;
+    cadenceTickCount_ = 0;
+    cadenceFrameCount_ = 0;
+    cadencePeakCpuUs_ = 0;
+    cadenceStartMs_ = 0;
 }
 
 void WasmMvpAnimation::fill(AnimationRenderer& renderer, uint32_t color) {
@@ -125,10 +136,13 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
 
     wasm_mvp_runtime::V2TickInputs inputs;
 #if defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
-    inputs.params[0] = 33;
+    inputs.params[0] = 200;
     inputs.params[1] = 0x003aa3ff;
     inputs.params[2] = 0x00a8eaff;
-    inputs.params[3] = 500;
+    /* The guest retains storage and bounded execution support for 500
+     * particles. The coarse 20 by 6 field makes 128 particles dense enough to
+     * read as fluid while leaving enough interpreter time for live frames. */
+    inputs.params[3] = 128;
     inputs.params[4] = 1000;
     inputs.params[5] = 1000;
     inputs.params[6] = 0;
@@ -173,6 +187,26 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
     if (!metricsReported_) {
         metricsReported_ = true;
         LOG_INF("Wasm v2 first tick: cpu %u us, wall %u us", output.cpuTimeUs, output.wallTimeUs);
+    }
+
+    if (!cadenceReported_) {
+        if (cadenceTickCount_ == 0) {
+            cadenceStartMs_ = k_uptime_get();
+        }
+        ++cadenceTickCount_;
+        cadencePeakCpuUs_ = std::max(cadencePeakCpuUs_, output.cpuTimeUs);
+        if (output.frameCommitted) {
+            ++cadenceFrameCount_;
+        }
+        /* A one-shot activation metric gives hardware evidence without adding
+         * a permanent steady-state log. Eight frames is long enough to cover
+         * multiple full Fluid cycles but quick enough for bring-up. */
+        if (cadenceFrameCount_ >= 8u) {
+            cadenceReported_ = true;
+            const int64_t elapsed = std::max<int64_t>(1, k_uptime_get() - cadenceStartMs_);
+            LOG_INF("Wasm v2 cadence: %u frames in %lld ms across %u ticks, peak cpu %u us",
+                    cadenceFrameCount_, elapsed, cadenceTickCount_, cadencePeakCpuUs_);
+        }
     }
 
     for (size_t y = 0; y < wasm_mvp_runtime::kV2Height; ++y) {

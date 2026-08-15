@@ -18,39 +18,26 @@ rgbx_retain_frame(void);
 
 #define PANEL_W 40
 #define PANEL_H 12
+#define SIM_W 20
+#define SIM_H 6
+#define SIM_CELLS (SIM_W * SIM_H)
 #define MIN_PARTICLES 4
 #define MAX_PARTICLES 500
-/* Batches are measured against the 50 ms QEMU sandbox budget at MAX_PARTICLES. */
-#define RESET_BATCH 128u
-#define HASH_BATCH 128u
-#define DENSITY_BATCH 4u
-#define FORCE_BATCH 2u
-#define INTEGRATE_BATCH 64u
-#define RENDER_BATCH 16u
-#define GRID_W 27
-#define GRID_H 10
-#define GRID_CELLS (GRID_W * GRID_H)
-#define H 1.6f
-#define H2 2.56f
-#define INV_H 0.625f
-#define POLY6 0.029644918f
-#define SPIKY_GRAD -0.91069189f
-#define VISC_LAP 1.21425585f
-#define REST_DENSITY 4.0f
-#define PRESSURE_K 18.0f
-#define VISCOSITY 0.30f
-#define DAMPING 0.992f
+#define RESET_BATCH 250u
+#define SCATTER_BATCH 128u
+#define SOLVE_BATCH 120u
+#define ADVECT_BATCH 64u
+#define DAMPING 0.994f
 #define ELASTICITY 0.35f
+#define GRID_PRESSURE 0.90f
+#define GRID_VISCOSITY 0.65f
 
 enum {
     PHASE_RESET,
-    PHASE_HASH,
-    PHASE_DENSITY,
-    PHASE_FORCE,
-    PHASE_INTEGRATE,
-    PHASE_RENDER_CLEAR,
-    PHASE_RENDER_SPLAT,
-    PHASE_RENDER_EMIT,
+    PHASE_SCATTER,
+    PHASE_SOLVE,
+    PHASE_ADVECT,
+    PHASE_EMIT,
 };
 
 typedef struct {
@@ -60,20 +47,12 @@ typedef struct {
     float vy;
 } Particle;
 
-typedef union {
-    uint16_t pixels[PANEL_W * PANEL_H];
-    uint64_t words[(PANEL_W * PANEL_H * sizeof(uint16_t)) / sizeof(uint64_t)];
-} RenderDensity;
-
 static Particle particles[MAX_PARTICLES];
-static float density[MAX_PARTICLES];
-static float pressure[MAX_PARTICLES];
-static float force_x[MAX_PARTICLES];
-static float force_y[MAX_PARTICLES];
-static int16_t grid_head[GRID_CELLS];
-static uint32_t grid_generation[GRID_CELLS];
-static int16_t grid_next[MAX_PARTICLES];
-static RenderDensity render_density;
+static uint16_t grid_mass[SIM_CELLS];
+static float grid_sum_vx[SIM_CELLS];
+static float grid_sum_vy[SIM_CELLS];
+static float grid_velocity_x[SIM_CELLS];
+static float grid_velocity_y[SIM_CELLS];
 static uint32_t render_palette[16];
 static float band_previous[4];
 static float band_baseline[4];
@@ -86,20 +65,17 @@ static uint32_t rng_state;
 static uint32_t particle_count;
 static uint32_t initialized;
 static uint32_t nose_wall;
-static uint32_t physics_phase;
-static uint32_t current_grid_generation;
+static uint32_t phase;
+static uint32_t work_index;
+static uint32_t accumulated_ms;
 static float step_dt;
 static float gravity_scale;
-static float force_gravity_x;
-static float force_gravity_y;
-static uint32_t work_index;
 static float pending_impulse[4];
 static float cycle_impulse[4];
 
 static inline float f_abs(float value) {
     return value < 0.0f ? -value : value;
 }
-
 static inline float f_min(float a, float b) {
     return a < b ? a : b;
 }
@@ -134,158 +110,91 @@ static float random_range(float low, float high) {
     return low + (high - low) * unit;
 }
 
+static inline int sim_x(float x) {
+    int cell = (int)(x * 0.5f);
+    return cell < 0 ? 0 : (cell >= SIM_W ? SIM_W - 1 : cell);
+}
+
+static inline int sim_y(float y) {
+    int cell = (int)(y * 0.5f);
+    return cell < 0 ? 0 : (cell >= SIM_H ? SIM_H - 1 : cell);
+}
+
+static inline int sim_index(float x, float y) {
+    return sim_y(y) * SIM_W + sim_x(x);
+}
+
+static inline uint16_t mass_at(int x, int y) {
+    if (x < 0 || x >= SIM_W || y < 0 || y >= SIM_H) {
+        return 0;
+    }
+    return grid_mass[y * SIM_W + x];
+}
+
 static void begin_reset(uint32_t count) {
     particle_count = count;
-    physics_phase = PHASE_RESET;
+    phase = PHASE_RESET;
     work_index = 0;
     rng_state = 0x00c0ffeeu;
     initialized = 0;
+    accumulated_ms = 0;
     for (uint32_t band = 0; band < 4u; ++band) {
         pending_impulse[band] = 0.0f;
         cycle_impulse[band] = 0.0f;
     }
 }
 
-static void reset_simulation(uint32_t begin, uint32_t end) {
+static void reset_particles(uint32_t begin, uint32_t end) {
     for (uint32_t i = begin; i < end; ++i) {
-        particles[i].x = random_range(2.0f, 38.0f);
+        particles[i].x = random_range(1.0f, 39.0f);
         particles[i].y = random_range(6.0f, 11.5f);
         particles[i].vx = 0.0f;
         particles[i].vy = 0.0f;
-        density[i] = REST_DENSITY;
-        pressure[i] = 0.0f;
-        force_x[i] = 0.0f;
-        force_y[i] = 0.0f;
     }
 }
 
-static inline int grid_x(float x) {
-    int cell = (int)(x * INV_H);
-    return cell < 0 ? 0 : (cell >= GRID_W ? GRID_W - 1 : cell);
-}
-
-static inline int grid_y(float y) {
-    int cell = (int)(y * INV_H);
-    return cell < 0 ? 0 : (cell >= GRID_H ? GRID_H - 1 : cell);
-}
-
-static void begin_hash(void) {
-    ++current_grid_generation;
-    if (current_grid_generation == 0u) {
-        for (int i = 0; i < GRID_CELLS; ++i) {
-            grid_generation[i] = 0u;
-        }
-        current_grid_generation = 1u;
+static void begin_scatter(uint32_t max_step_ms) {
+    for (uint32_t cell = 0; cell < SIM_CELLS; ++cell) {
+        grid_mass[cell] = 0;
+        grid_sum_vx[cell] = 0.0f;
+        grid_sum_vy[cell] = 0.0f;
     }
     for (uint32_t band = 0; band < 4u; ++band) {
         cycle_impulse[band] = pending_impulse[band];
         pending_impulse[band] = 0.0f;
     }
+    const uint32_t frame_ms = u32_clamp(accumulated_ms, 5u, max_step_ms);
+    step_dt = (float)frame_ms / 1000.0f;
+    accumulated_ms = 0;
 }
 
-static void rebuild_hash(uint32_t begin, uint32_t end) {
+static void scatter_particles(uint32_t begin, uint32_t end) {
     for (uint32_t i = begin; i < end; ++i) {
-        const int cell = grid_y(particles[i].y) * GRID_W + grid_x(particles[i].x);
-        if (grid_generation[cell] != current_grid_generation) {
-            grid_generation[cell] = current_grid_generation;
-            grid_head[cell] = -1;
+        const int cell = sim_index(particles[i].x, particles[i].y);
+        if (grid_mass[cell] != UINT16_MAX) {
+            ++grid_mass[cell];
         }
-        grid_next[i] = grid_head[cell];
-        grid_head[cell] = (int16_t)i;
+        grid_sum_vx[cell] += particles[i].vx;
+        grid_sum_vy[cell] += particles[i].vy;
     }
 }
 
-static inline float poly6(float distance_squared) {
-    if (distance_squared >= H2) {
-        return 0.0f;
-    }
-    const float t = H2 - distance_squared;
-    return POLY6 * t * t * t;
-}
+static void solve_grid(uint32_t begin, uint32_t end) {
+    for (uint32_t cell = begin; cell < end; ++cell) {
+        const int x = (int)(cell % SIM_W);
+        const int y = (int)(cell / SIM_W);
+        const uint16_t mass = grid_mass[cell];
+        const float average_vx = mass == 0 ? 0.0f : grid_sum_vx[cell] / (float)mass;
+        const float average_vy = mass == 0 ? 0.0f : grid_sum_vy[cell] / (float)mass;
+        const float gradient_x = (float)mass_at(x + 1, y) - (float)mass_at(x - 1, y);
+        const float gradient_y = (float)mass_at(x, y + 1) - (float)mass_at(x, y - 1);
 
-static void compute_density_pressure(uint32_t begin, uint32_t end) {
-    for (uint32_t i = begin; i < end; ++i) {
-        const Particle pi = particles[i];
-        const int cx = grid_x(pi.x);
-        const int cy = grid_y(pi.y);
-        float rho = poly6(0.0f);
-        for (int dy = -1; dy <= 1; ++dy) {
-            const int ny = cy + dy;
-            if (ny < 0 || ny >= GRID_H) {
-                continue;
-            }
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int nx = cx + dx;
-                if (nx < 0 || nx >= GRID_W) {
-                    continue;
-                }
-                const int cell = ny * GRID_W + nx;
-                if (grid_generation[cell] != current_grid_generation) {
-                    continue;
-                }
-                for (int j = grid_head[cell]; j >= 0; j = grid_next[j]) {
-                    if ((uint32_t)j == i) {
-                        continue;
-                    }
-                    const float rx = pi.x - particles[j].x;
-                    const float ry = pi.y - particles[j].y;
-                    rho += poly6(rx * rx + ry * ry);
-                }
-            }
-        }
-        density[i] = rho;
-        pressure[i] = f_max(0.0f, PRESSURE_K * (rho - REST_DENSITY));
-    }
-}
-
-static void compute_forces(uint32_t begin, uint32_t end, float gravity_x, float gravity_y) {
-    for (uint32_t i = begin; i < end; ++i) {
-        const Particle pi = particles[i];
-        const int cx = grid_x(pi.x);
-        const int cy = grid_y(pi.y);
-        float fx = 0.0f;
-        float fy = 0.0f;
-        for (int dy = -1; dy <= 1; ++dy) {
-            const int ny = cy + dy;
-            if (ny < 0 || ny >= GRID_H) {
-                continue;
-            }
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int nx = cx + dx;
-                if (nx < 0 || nx >= GRID_W) {
-                    continue;
-                }
-                const int cell = ny * GRID_W + nx;
-                if (grid_generation[cell] != current_grid_generation) {
-                    continue;
-                }
-                for (int j = grid_head[cell]; j >= 0; j = grid_next[j]) {
-                    if ((uint32_t)j == i) {
-                        continue;
-                    }
-                    const Particle pj = particles[j];
-                    const float rx = pi.x - pj.x;
-                    const float ry = pi.y - pj.y;
-                    const float distance_squared = rx * rx + ry * ry;
-                    if (distance_squared >= H2 || distance_squared == 0.0f) {
-                        continue;
-                    }
-                    const float distance = square_root(distance_squared);
-                    const float kernel_distance = H - distance;
-                    const float pressure_coefficient =
-                        (pressure[i] + pressure[j]) * 0.5f / density[j];
-                    const float gradient = SPIKY_GRAD * kernel_distance * kernel_distance;
-                    fx -= pressure_coefficient * gradient * rx / distance;
-                    fy -= pressure_coefficient * gradient * ry / distance;
-                    const float viscosity_coefficient =
-                        VISCOSITY * VISC_LAP * kernel_distance / density[j];
-                    fx += viscosity_coefficient * (pj.vx - pi.vx);
-                    fy += viscosity_coefficient * (pj.vy - pi.vy);
-                }
-            }
-        }
-        force_x[i] = fx + density[i] * gravity_x * gravity_scale;
-        force_y[i] = fy + density[i] * gravity_y * gravity_scale;
+        grid_velocity_x[cell] =
+            average_vx - gradient_x * GRID_PRESSURE * step_dt +
+            smooth_gravity_x * gravity_scale * step_dt;
+        grid_velocity_y[cell] =
+            average_vy - gradient_y * GRID_PRESSURE * step_dt +
+            smooth_gravity_y * gravity_scale * step_dt;
     }
 }
 
@@ -334,27 +243,34 @@ static void apply_particle_impulses(Particle* particle) {
     apply_particle_radial_impulse(particle, 37.5f, 2.5f, 2.0f, cycle_impulse[3]);
 }
 
-static void integrate(uint32_t begin, uint32_t end) {
+static void advect_particles(uint32_t begin, uint32_t end) {
     for (uint32_t i = begin; i < end; ++i) {
         Particle* particle = &particles[i];
+        const int cell = sim_index(particle->x, particle->y);
+        particle->vx =
+            (particle->vx * (1.0f - GRID_VISCOSITY) +
+             grid_velocity_x[cell] * GRID_VISCOSITY) *
+            DAMPING;
+        particle->vy =
+            (particle->vy * (1.0f - GRID_VISCOSITY) +
+             grid_velocity_y[cell] * GRID_VISCOSITY) *
+            DAMPING;
         apply_particle_impulses(particle);
-        const float inverse_density = 1.0f / f_max(density[i], 0.000001f);
-        particle->vx = (particle->vx + step_dt * force_x[i] * inverse_density) * DAMPING;
-        particle->vy = (particle->vy + step_dt * force_y[i] * inverse_density) * DAMPING;
         particle->x += step_dt * particle->vx;
         particle->y += step_dt * particle->vy;
+
         if (particle->x < 0.0f) {
             particle->x = 0.0f;
             particle->vx = f_abs(particle->vx) * ELASTICITY;
-        } else if (particle->x > 40.0f) {
-            particle->x = 40.0f;
+        } else if (particle->x > 39.999f) {
+            particle->x = 39.999f;
             particle->vx = -f_abs(particle->vx) * ELASTICITY;
         }
         if (particle->y < 0.0f) {
             particle->y = 0.0f;
             particle->vy = f_abs(particle->vy) * ELASTICITY;
-        } else if (particle->y > 12.0f) {
-            particle->y = 12.0f;
+        } else if (particle->y > 11.999f) {
+            particle->y = 11.999f;
             particle->vy = -f_abs(particle->vy) * ELASTICITY;
         }
         project_nose(particle);
@@ -374,51 +290,6 @@ static void apply_band_impulse(uint32_t band, float energy, float beat_scale) {
         strength = f_clamp(0.5f + 2.5f * energy, 0.3f, 1.2f) * beat_scale;
     }
     pending_impulse[band] = f_max(pending_impulse[band], strength);
-}
-
-static uint16_t splat_weight(int dx, int dy) {
-    const int x = dx < 0 ? -dx : dx;
-    const int y = dy < 0 ? -dy : dy;
-    if (y == 0) {
-        return x == 0 ? 102 : (x == 1 ? 73 : (x == 2 ? 41 : 17));
-    }
-    if (y == 1) {
-        return x == 0 ? 73 : (x == 1 ? 60 : (x == 2 ? 33 : 14));
-    }
-    if (y == 2) {
-        return x == 0 ? 41 : (x == 1 ? 33 : (x == 2 ? 18 : 8));
-    }
-    return x == 0 ? 17 : (x == 1 ? 14 : (x == 2 ? 8 : 3));
-}
-
-static void clear_render_density(void) {
-    for (uint32_t i = 0; i < sizeof(render_density.words) / sizeof(render_density.words[0]); ++i) {
-        render_density.words[i] = 0;
-    }
-}
-
-static void rebuild_render_density(uint32_t begin, uint32_t end) {
-    for (uint32_t i = begin; i < end; ++i) {
-        int center_x = (int)particles[i].x;
-        int center_y = (int)particles[i].y;
-        center_x = center_x >= PANEL_W ? PANEL_W - 1 : center_x;
-        center_y = center_y >= PANEL_H ? PANEL_H - 1 : center_y;
-        for (int dy = -3; dy <= 3; ++dy) {
-            const int y = center_y + dy;
-            if (y < 0 || y >= PANEL_H) {
-                continue;
-            }
-            for (int dx = -3; dx <= 3; ++dx) {
-                const int x = center_x + dx;
-                if (x < 0 || x >= PANEL_W) {
-                    continue;
-                }
-                const int pixel = y * PANEL_W + x;
-                uint32_t next = render_density.pixels[pixel] + splat_weight(dx, dy);
-                render_density.pixels[pixel] = (uint16_t)(next > 255u ? 255u : next);
-            }
-        }
-    }
 }
 
 static inline uint32_t mix_channel(uint32_t from, uint32_t to, uint32_t amount) {
@@ -453,25 +324,40 @@ static void rebuild_render_palette(uint32_t base, uint32_t highlight, uint32_t m
     }
 }
 
-static inline uint32_t color_pixel(uint32_t index) {
-    return render_palette[render_density.pixels[index] >> 4u];
+static inline uint32_t color_cell(int cell_x, int cell_y) {
+    const uint32_t weighted_mass =
+        (uint32_t)mass_at(cell_x, cell_y) * 4u + (uint32_t)mass_at(cell_x - 1, cell_y) +
+        (uint32_t)mass_at(cell_x + 1, cell_y) + (uint32_t)mass_at(cell_x, cell_y - 1) +
+        (uint32_t)mass_at(cell_x, cell_y + 1);
+    const uint32_t level = u32_clamp((weighted_mass * 3u + 4u) / 8u, 0u, 15u);
+    return render_palette[level];
 }
 
 static void emit_frame(uint32_t base, uint32_t highlight, uint32_t music_mix, uint32_t accent,
                        uint32_t accent_strength) {
     rebuild_render_palette(base, highlight, music_mix, accent, accent_strength);
-    for (uint32_t first = 0; first < PANEL_W * PANEL_H; first += 8u) {
-        rgbx_set_span8(first, color_pixel(first), color_pixel(first + 1u), color_pixel(first + 2u),
-                       color_pixel(first + 3u), color_pixel(first + 4u), color_pixel(first + 5u),
-                       color_pixel(first + 6u), color_pixel(first + 7u));
+    uint32_t row[SIM_W];
+    for (uint32_t sim_y = 0; sim_y < SIM_H; ++sim_y) {
+        for (uint32_t sim_x = 0; sim_x < SIM_W; ++sim_x) {
+            row[sim_x] = color_cell((int)sim_x, (int)sim_y);
+        }
+        for (uint32_t copy_y = 0; copy_y < 2u; ++copy_y) {
+            uint32_t first = (sim_y * 2u + copy_y) * PANEL_W;
+            for (uint32_t sim_x = 0; sim_x < SIM_W; sim_x += 4u) {
+                rgbx_set_span8(first, row[sim_x], row[sim_x], row[sim_x + 1u],
+                               row[sim_x + 1u], row[sim_x + 2u], row[sim_x + 2u],
+                               row[sim_x + 3u], row[sim_x + 3u]);
+                first += 8u;
+            }
+        }
     }
 }
 
 __attribute__((export_name("rgbx_init"))) void rgbx_init(void) {
     initialized = 0;
-    physics_phase = PHASE_RESET;
+    phase = PHASE_RESET;
     work_index = 0;
-    current_grid_generation = 0;
+    accumulated_ms = 0;
     music_energy = 0.0f;
     smooth_gravity_x = 0.0f;
     smooth_gravity_y = 1.0f;
@@ -486,16 +372,16 @@ __attribute__((export_name("rgbx_init"))) void rgbx_init(void) {
 }
 
 __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
-    (void)elapsed_ms;
-    const uint32_t step_ms = u32_clamp(rgbx_param_u32(0), 5u, 200u);
+    const uint32_t max_step_ms = u32_clamp(rgbx_param_u32(0), 5u, 200u);
     const uint32_t base = rgbx_param_u32(1) & 0x00ffffffu;
     const uint32_t highlight = rgbx_param_u32(2) & 0x00ffffffu;
     const uint32_t requested_particles = u32_clamp(rgbx_param_u32(3), MIN_PARTICLES, MAX_PARTICLES);
     const uint32_t gravity_x1000 = u32_clamp(rgbx_param_u32(4), 0u, 4000u);
     const uint32_t beat_x1000 = u32_clamp(rgbx_param_u32(5), 0u, 4000u);
     nose_wall = rgbx_param_u32(6) != 0u;
-    step_dt = (float)step_ms / 1000.0f;
     gravity_scale = 6.0f * (float)gravity_x1000 / 1000.0f;
+    accumulated_ms = u32_clamp(accumulated_ms + elapsed_ms, 0u, max_step_ms);
+
     if (!initialized || particle_count != requested_particles) {
         if (particle_count != requested_particles || work_index == 0u) {
             begin_reset(requested_particles);
@@ -543,85 +429,63 @@ __attribute__((export_name("rgbx_tick"))) void rgbx_tick(uint32_t elapsed_ms) {
     }
     music_energy = music_energy * 0.90f + total_energy * 0.10f;
 
-    uint32_t render_now = 0u;
     uint32_t end;
-    if (physics_phase == PHASE_RESET) {
+    uint32_t emitted = 0;
+    if (phase == PHASE_RESET) {
         end = u32_clamp(work_index + RESET_BATCH, 0u, particle_count);
-        reset_simulation(work_index, end);
+        reset_particles(work_index, end);
         work_index = end;
         if (work_index == particle_count) {
             initialized = 1;
-            work_index = 0u;
-            physics_phase = PHASE_RENDER_CLEAR;
+            work_index = 0;
+            phase = PHASE_SCATTER;
         }
-    } else if (physics_phase == PHASE_HASH) {
+    } else if (phase == PHASE_SCATTER) {
         if (work_index == 0u) {
-            begin_hash();
+            begin_scatter(max_step_ms);
         }
-        end = u32_clamp(work_index + HASH_BATCH, 0u, particle_count);
-        rebuild_hash(work_index, end);
+        end = u32_clamp(work_index + SCATTER_BATCH, 0u, particle_count);
+        scatter_particles(work_index, end);
         work_index = end;
         if (work_index == particle_count) {
-            work_index = 0u;
-            physics_phase = PHASE_DENSITY;
+            work_index = 0;
+            phase = PHASE_SOLVE;
         }
-        force_gravity_x = smooth_gravity_x;
-        force_gravity_y = smooth_gravity_y;
-    } else if (physics_phase == PHASE_DENSITY) {
-        end = u32_clamp(work_index + DENSITY_BATCH, 0u, particle_count);
-        compute_density_pressure(work_index, end);
+    } else if (phase == PHASE_SOLVE) {
+        end = u32_clamp(work_index + SOLVE_BATCH, 0u, SIM_CELLS);
+        solve_grid(work_index, end);
+        work_index = end;
+        if (work_index == SIM_CELLS) {
+            work_index = 0;
+            phase = PHASE_ADVECT;
+        }
+    } else if (phase == PHASE_ADVECT) {
+        end = u32_clamp(work_index + ADVECT_BATCH, 0u, particle_count);
+        advect_particles(work_index, end);
         work_index = end;
         if (work_index == particle_count) {
-            work_index = 0u;
-            physics_phase = PHASE_FORCE;
+            work_index = 0;
+            phase = PHASE_EMIT;
         }
-    } else if (physics_phase == PHASE_FORCE) {
-        end = u32_clamp(work_index + FORCE_BATCH, 0u, particle_count);
-        compute_forces(work_index, end, force_gravity_x, force_gravity_y);
-        work_index = end;
-        if (work_index == particle_count) {
-            work_index = 0u;
-            physics_phase = PHASE_INTEGRATE;
-        }
-    } else if (physics_phase == PHASE_INTEGRATE) {
-        end = u32_clamp(work_index + INTEGRATE_BATCH, 0u, particle_count);
-        integrate(work_index, end);
-        work_index = end;
-        if (work_index == particle_count) {
-            work_index = 0u;
-            physics_phase = PHASE_RENDER_CLEAR;
-        }
-    } else if (physics_phase == PHASE_RENDER_CLEAR) {
-        clear_render_density();
-        work_index = 0u;
-        physics_phase = PHASE_RENDER_SPLAT;
-    } else if (physics_phase == PHASE_RENDER_SPLAT) {
-        end = u32_clamp(work_index + RENDER_BATCH, 0u, particle_count);
-        rebuild_render_density(work_index, end);
-        work_index = end;
-        if (work_index == particle_count) {
-            work_index = 0u;
-            physics_phase = PHASE_RENDER_EMIT;
-        }
-    } else {
-        physics_phase = PHASE_HASH;
-        render_now = 1u;
     }
-    if (!render_now) {
+    if (phase == PHASE_EMIT) {
+        const uint32_t music_mix =
+            (uint32_t)(f_clamp(music_energy * 2.0f * beat_scale, 0.0f, 1.0f) * 255.0f);
+        const uint32_t accent_strength =
+            (uint32_t)(f_clamp((float)dominant_glow / 255.0f * beat_scale, 0.0f, 1.0f) * 255.0f);
+        uint32_t accent = 0x00ff2626u;
+        if (dominant_band == 1u) {
+            accent = 0x00ff8c1au;
+        } else if (dominant_band == 2u) {
+            accent = 0x004f7fffu;
+        } else if (dominant_band == 3u) {
+            accent = 0x00b83dffu;
+        }
+        emit_frame(base, highlight, music_mix, accent, accent_strength);
+        emitted = 1;
+        phase = PHASE_SCATTER;
+    }
+    if (!emitted) {
         rgbx_retain_frame();
-        return;
     }
-    const uint32_t music_mix =
-        (uint32_t)(f_clamp(music_energy * 2.0f * beat_scale, 0.0f, 1.0f) * 255.0f);
-    const uint32_t accent_strength =
-        (uint32_t)(f_clamp((float)dominant_glow / 255.0f * beat_scale, 0.0f, 1.0f) * 255.0f);
-    uint32_t accent = 0x00ff2626u;
-    if (dominant_band == 1u) {
-        accent = 0x00ff8c1au;
-    } else if (dominant_band == 2u) {
-        accent = 0x0059ff4du;
-    } else if (dominant_band == 3u) {
-        accent = 0x00cc66ffu;
-    }
-    emit_frame(base, highlight, music_mix, accent, accent_strength);
 }

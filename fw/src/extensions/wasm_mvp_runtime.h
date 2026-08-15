@@ -67,6 +67,7 @@ struct V2Diagnostic {
 
 struct V2TickOutput {
     std::array<uint32_t, kV2PixelCount> pixels{};
+    bool frameCommitted = false;
     bool goodMoment = true;
     std::array<V2Diagnostic, kV2DiagnosticCount> diagnostics{};
     size_t diagnosticCount = 0;

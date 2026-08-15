@@ -23,6 +23,11 @@ class WasmMvpAnimation : public BaseAnimationTemplate<WasmMvpAnimation, Animatio
     bool activationPending_ = false;
     bool ready_ = false;
     bool metricsReported_ = false;
+    bool cadenceReported_ = false;
+    uint32_t cadenceTickCount_ = 0;
+    uint32_t cadenceFrameCount_ = 0;
+    uint32_t cadencePeakCpuUs_ = 0;
+    int64_t cadenceStartMs_ = 0;
     AnimationAudioSource* audioSource_ = nullptr;
     AnimationImuSource* imuSource_ = nullptr;
 };
