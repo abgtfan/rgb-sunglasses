@@ -75,6 +75,16 @@ This was originally built and verified on the pre-monorepo standalone app repo (
 
 Animation extensions are `.rgbx` packages the firmware reads from `/NAND:/ext` at boot. They ship as bare assets on the same GitHub release as the firmware zip. Two layers, split deliberately:
 
+The first phone-local authoring spike lives in `services/rgbscript-compiler.ts` and
+`app/firmware-update/author-extension.tsx`. RGBScript v0 is a constrained, integer-only,
+JavaScript-like expression language. Its first-party TypeScript compiler emits deterministic,
+memoryless RGBX v2 Wasm bytes directly. It intentionally does not import Node, invoke `eval`,
+require a `WebAssembly` global, or contact a build service, so the compiler runs under Hermes.
+The generated module caches referenced `p0..p7` parameters once per tick and inlines the pixel
+expression eight times inside a 60-span loop to avoid 480 interpreted helper calls. This spike
+stops at Wasm generation; packaging, preview, and install must remain visibly unavailable until
+they are connected to the existing RGBX admission and verified upload paths.
+
 - **extension-sync.ts** is the transfer machinery: digest comparison of every release `.rgbx` against the device's copies (`planExtensionSync`), and the download-verify-upload pipeline (`syncExtensions`) over MCUmgr's FS group (group 8).
 - **extension-management.ts** is the product surface's pure model (PR #305, design `fw/docs/extension-management.md` §6): it joins that release plan with the firmware's FILE_MGMT LIST into two sections — "From this release" (per-row Install/Update/Repair/Remove) and "Not in this release" (LIST-named files, removable) — plus the guided flow's per-extension picker rules: updates/repairs of extensions the user already has come **preselected**, installs never, not-in-release files are highlighted with removal suggested but never pre-ticked. **There is no bulk "install everything" anywhere** — install is always a per-extension user choice, which is also what makes an uninstall stick (nothing ever re-installs a removed extension). Two safety invariants encoded in the model, both regression-tested: the name join is **case-insensitive** (FatFs semantics — an exact-case join reported one file as both installed and junk), and an empty release-asset list with `releaseKnown === false` means **unknown, never "ships nothing"** — no removal is ever suggested against a failed GitHub lookup.
 

@@ -21,6 +21,20 @@ jest.mock('@/components/bluetooth-device-list-item', () => {
 });
 
 describe('BluetoothScreen', () => {
+  let focusCallback: (() => void | (() => void)) | null = null;
+  let focusCleanup: (() => void) | null = null;
+
+  function runFocusEffect(): void | (() => void) {
+    const result = focusCallback?.();
+    focusCleanup = typeof result === 'function' ? result : null;
+    if (!focusCleanup) return undefined;
+    return () => {
+      const cleanup = focusCleanup;
+      focusCleanup = null;
+      cleanup?.();
+    };
+  }
+
   beforeEach(() => {
     // bleManager is a module-level singleton (see jest.setup.ts's
     // react-native-ble-plx mock) shared across every test in this file -
@@ -30,9 +44,20 @@ describe('BluetoothScreen', () => {
     // over from earlier tests too.
     jest.clearAllMocks();
     jest.spyOn(console, 'log').mockImplementation(() => {});
+    focusCallback = null;
+    focusCleanup = null;
+    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
+      focusCallback = cb;
+      return undefined as any;
+    });
   });
 
   afterEach(() => {
+    act(() => {
+      const cleanup = focusCleanup;
+      focusCleanup = null;
+      cleanup?.();
+    });
     jest.restoreAllMocks();
   });
 
@@ -42,12 +67,6 @@ describe('BluetoothScreen', () => {
       isScanning: false,
       setIsScanning,
     } as any);
-
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
 
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
     const startScanMock = BleHook.bleManager.startDeviceScan as jest.Mock;
@@ -64,7 +83,7 @@ describe('BluetoothScreen', () => {
 
     const { findByText, queryByText } = render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     expect(await findByText('RGB Sunglasses A|id-1')).toBeTruthy();
@@ -85,11 +104,6 @@ describe('BluetoothScreen', () => {
       isScanning: false,
       setIsScanning: jest.fn(),
     } as any);
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
     const startScanMock = BleHook.bleManager.startDeviceScan as jest.Mock;
     startScanMock.mockImplementation(() => undefined);
@@ -97,7 +111,7 @@ describe('BluetoothScreen', () => {
 
     render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     await waitFor(() => expect(startScanMock).toHaveBeenCalled());
@@ -112,11 +126,6 @@ describe('BluetoothScreen', () => {
         isScanning: true,
         setIsScanning: jest.fn(),
       } as any);
-      let focusCallback: (() => void | (() => void)) | null = null;
-      jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-        focusCallback = cb;
-        return undefined as any;
-      });
       jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
       const startScanMock = BleHook.bleManager.startDeviceScan as jest.Mock;
       startScanMock.mockImplementation(() => undefined);
@@ -125,7 +134,7 @@ describe('BluetoothScreen', () => {
 
       render(<BluetoothScreen />);
       await act(async () => {
-        focusCallback?.();
+        runFocusEffect();
       });
 
       const startsAfterInitial = startScanMock.mock.calls.length; // initial scan (1)
@@ -150,11 +159,6 @@ describe('BluetoothScreen', () => {
         isScanning: true,
         setIsScanning: jest.fn(),
       } as any);
-      let focusCallback: (() => void | (() => void)) | null = null;
-      jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-        focusCallback = cb;
-        return undefined as any;
-      });
       jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
       // Capture the scan callback WITHOUT auto-reporting, so the test fully controls which
       // device is "re-advertised" (the periodic rescan re-registers the callback, so an
@@ -167,7 +171,7 @@ describe('BluetoothScreen', () => {
 
       const { queryByText } = render(<BluetoothScreen />);
       await act(async () => {
-        focusCallback?.();
+        runFocusEffect();
       });
 
       // Both discovered at t=0.
@@ -207,11 +211,6 @@ describe('BluetoothScreen', () => {
         setIsScanning: jest.fn(),
         connectingDevice: { mac: 'pairing', name: 'RGB Sunglasses Pairing' },
       } as any);
-      let focusCallback: (() => void | (() => void)) | null = null;
-      jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-        focusCallback = cb;
-        return undefined as any;
-      });
       jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
       // Capture the scan callback without auto-reporting, so nothing is re-advertised on its own.
       let scanCb: ((error: unknown, device: unknown) => void) | null = null;
@@ -222,7 +221,7 @@ describe('BluetoothScreen', () => {
 
       const { queryByText } = render(<BluetoothScreen />);
       await act(async () => {
-        focusCallback?.();
+        runFocusEffect();
       });
 
       // Both seen once at t=0 (their last advertisement); neither is re-reported after.
@@ -258,11 +257,6 @@ describe('BluetoothScreen', () => {
         setIsScanning: jest.fn(),
         selectedDevice: { mac: 'connected', name: 'RGB Sunglasses Connected' },
       } as any);
-      let focusCallback: (() => void | (() => void)) | null = null;
-      jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-        focusCallback = cb;
-        return undefined as any;
-      });
       jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
       // Capture the scan callback without auto-reporting, so nothing is re-advertised on its own.
       let scanCb: ((error: unknown, device: unknown) => void) | null = null;
@@ -273,7 +267,7 @@ describe('BluetoothScreen', () => {
 
       const { queryByText } = render(<BluetoothScreen />);
       await act(async () => {
-        focusCallback?.();
+        runFocusEffect();
       });
 
       // Both seen once at t=0 (their last advertisement); neither is re-reported after.
@@ -307,12 +301,6 @@ describe('BluetoothScreen', () => {
       selectedDevice: { mac: 'connected', name: 'RGB Sunglasses Connected' },
     } as any);
 
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
-
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
     // Scan reports only an unrelated device; the connected board never advertises.
     (BleHook.bleManager.startDeviceScan as jest.Mock).mockImplementation((_f, _o, cb) => {
@@ -322,7 +310,7 @@ describe('BluetoothScreen', () => {
 
     const { findByText } = render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     // The connected row is present purely from the selectedDevice union.
@@ -337,12 +325,6 @@ describe('BluetoothScreen', () => {
       setIsScanning,
     } as any);
 
-    let focusCallback: (() => (() => void) | void) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => (() => void) | void) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
-
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
     (BleHook.bleManager.startDeviceScan as jest.Mock).mockImplementation(() => undefined);
     (BleHook.bleManager.connectedDevices as jest.Mock).mockResolvedValue([]);
@@ -351,7 +333,7 @@ describe('BluetoothScreen', () => {
 
     let cleanup: (() => void) | void;
     await act(async () => {
-      cleanup = focusCallback?.();
+      cleanup = runFocusEffect();
     });
     await act(async () => {
       cleanup?.();
@@ -373,19 +355,13 @@ describe('BluetoothScreen', () => {
       setIsScanning,
     } as any);
 
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
-
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(false);
     (BleHook.bleManager.startDeviceScan as jest.Mock).mockImplementation(() => undefined);
     (BleHook.bleManager.connectedDevices as jest.Mock).mockResolvedValue([]);
 
     render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     // Permission denial hits startBluetoothScan's early return - it must never
@@ -403,12 +379,6 @@ describe('BluetoothScreen', () => {
       selectedDevice: { mac: 'id-1' },
     } as any);
 
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
-
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
     (BleHook.bleManager.startDeviceScan as jest.Mock).mockImplementation((_filters, _options, callback) => {
       callback(null, { localName: 'RGB Sunglasses A', id: 'id-1' });
@@ -418,7 +388,7 @@ describe('BluetoothScreen', () => {
 
     const { findByText } = render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     // Walk up from the mocked list item's <Text> to the nearest ancestor whose
@@ -452,19 +422,13 @@ describe('BluetoothScreen', () => {
       reconnectingDevice: { mac: 'reconnect-mac', name: 'RGB Sunglasses Pairing' },
     } as any);
 
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
-
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
     (BleHook.bleManager.startDeviceScan as jest.Mock).mockImplementation(() => undefined);
     (BleHook.bleManager.connectedDevices as jest.Mock).mockResolvedValue([]);
 
     const { findByText, getAllByTestId, unmount } = render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     await findByText('RGB Sunglasses Pairing|reconnect-mac');
@@ -491,11 +455,6 @@ describe('BluetoothScreen', () => {
       setIsScanning,
     } as any);
 
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
 
     (BleHook.bleManager.state as jest.Mock).mockResolvedValue('Unknown');
@@ -510,7 +469,7 @@ describe('BluetoothScreen', () => {
 
     const { unmount } = render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     // Stack not ready: the scan must NOT have been started, and the gate must be
@@ -557,11 +516,6 @@ describe('BluetoothScreen', () => {
         setIsScanning,
       } as any);
 
-      let focusCallback: (() => void | (() => void)) | null = null;
-      jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-        focusCallback = cb;
-        return undefined as any;
-      });
       jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
 
       (BleHook.bleManager.state as jest.Mock).mockResolvedValue('Unknown');
@@ -575,7 +529,7 @@ describe('BluetoothScreen', () => {
 
       const { unmount } = render(<BluetoothScreen />);
       await act(async () => {
-        focusCallback?.();
+        runFocusEffect();
       });
 
       // Well past the 10s rescan interval while still parked: no scan may start.
@@ -611,18 +565,13 @@ describe('BluetoothScreen', () => {
       setIsScanning,
     } as any);
 
-    let focusCallback: (() => void | (() => void)) | null = null;
-    jest.spyOn(ExpoRouter, 'useFocusEffect').mockImplementation((cb: () => void | (() => void)) => {
-      focusCallback = cb;
-      return undefined as any;
-    });
     jest.spyOn(BleHook, 'requestPermissions').mockResolvedValue(true);
 
     (BleHook.bleManager.state as jest.Mock).mockResolvedValue('Unauthorized');
 
     const { unmount } = render(<BluetoothScreen />);
     await act(async () => {
-      focusCallback?.();
+      runFocusEffect();
     });
 
     // Permission denied is terminal: no scan, no state subscription to leak, and

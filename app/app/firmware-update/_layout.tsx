@@ -37,6 +37,7 @@ export default function FirmwareUpdateLayout() {
                 <Stack.Screen name="flow" />
                 <Stack.Screen name="debug" />
                 <Stack.Screen name="extensions" />
+                <Stack.Screen name="author-extension" />
             </Stack>
             </FirmwareUpdateProvider>
         </McuMgrClientProvider>

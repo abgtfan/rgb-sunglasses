@@ -39,6 +39,7 @@ describe('FirmwareUpdateDebug', () => {
   it('renders the raw slot table', async () => {
     mockBluetooth(defaultSelectedDevice);
     mockClientMethods();
+    mockNoGithubReleases();
     const { findByText } = renderWithMcuMgr(<FirmwareUpdateDebug />);
     expect(await findByText('Current Images')).toBeTruthy();
     expect(await findByText('Image 0 / Slot 1')).toBeTruthy();
@@ -51,6 +52,7 @@ describe('FirmwareUpdateDebug', () => {
     // single-screen modal got for free with disabled={isUploading}.
     mockBluetooth(defaultSelectedDevice);
     const spies = mockClientMethods();
+    mockNoGithubReleases();
     jest
       .spyOn(require('@/context/firmware-update-context'), 'useFirmwareBusy')
       .mockReturnValue({ isBusy: true, setBusy: jest.fn() } as any);
@@ -67,6 +69,7 @@ describe('FirmwareUpdateDebug', () => {
   it('exposes the low-level device actions', async () => {
     mockBluetooth(defaultSelectedDevice);
     const spies = mockClientMethods();
+    mockNoGithubReleases();
     const { findByText } = renderWithMcuMgr(<FirmwareUpdateDebug />);
 
     fireEvent.press(await findByText('Reset Device'));

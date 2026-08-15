@@ -11,7 +11,7 @@ import { useExtensionManagement } from '@/hooks/use-extension-management';
 import { useThemeColors } from '@/hooks/use-theme-color';
 import { deviceFileState, DeviceFileState, ReleasedExtensionRow, UnmanagedExtensionRow } from '@/services/extension-management';
 import { ExtensionSyncStatus } from '@/services/extension-sync';
-import { useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import React from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -304,6 +304,16 @@ export default function ExtensionManagementScreen() {
                 <ThemedText type="title" style={styles.title}>
                     Extensions
                 </ThemedText>
+
+                <Card testID="ext-mgmt-author" style={styles.card}>
+                    <ThemedText type="overline">Create on this phone</ThemedText>
+                    <ThemedText type="caption">
+                        Write a constrained RGBScript effect and compile it locally to WebAssembly.
+                    </ThemedText>
+                    <Link href="/firmware-update/author-extension" asChild>
+                        <AppButton title="Author an effect" variant="secondary" />
+                    </Link>
+                </Card>
 
                 {selectedDevice == null ? (
                     <Card style={styles.card}>

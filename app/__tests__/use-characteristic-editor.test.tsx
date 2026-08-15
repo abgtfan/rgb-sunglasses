@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { Animated } from 'react-native';
 
 import DeviceStateDetailScreen from '@/app/(tabs)/device-state/[serviceUuid]';
@@ -143,7 +143,12 @@ describe('useCharacteristicEditor notification sync', () => {
     } as any);
 
     const { getByRole } = render(<DeviceStateDetailScreen />);
-    fireEvent(getByRole('switch'), 'valueChange', false);
+    await act(async () => {
+      fireEvent(getByRole('switch'), 'valueChange', false);
+      // writeServiceCharacteristic resolves asynchronously. Flush that continuation
+      // before afterEach restores the mocked hook while this component is mounted.
+      await Promise.resolve();
+    });
 
     expect(writeServiceCharacteristic).toHaveBeenCalledWith(
       SERVICE_UUID,
