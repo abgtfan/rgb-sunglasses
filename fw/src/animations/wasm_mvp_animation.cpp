@@ -1,6 +1,6 @@
 #include <animations/wasm_mvp_animation.h>
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
-#include <animations/cpptest_v2_module.h>
+#include <animations/plasma_v2_module.h>
 #else
 #include <animations/wasm_mvp_module.h>
 #endif
@@ -52,7 +52,7 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
         activationPending_ = false;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
         const auto result =
-            wasm_mvp_runtime::startV2(kCppTestV2Module, sizeof(kCppTestV2Module), deadline);
+            wasm_mvp_runtime::startV2(kPlasmaV2Module, sizeof(kPlasmaV2Module), deadline);
 #else
         const auto result =
             wasm_mvp_runtime::start(kWasmMvpModule, sizeof(kWasmMvpModule), deadline);
@@ -81,11 +81,12 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
     inputs.params[0] = 50;
     inputs.params[1] = 0x00ff40ff;
     inputs.params[2] = 0;
+    inputs.params[3] = 0;
     wasm_mvp_runtime::V2TickOutput output;
     const auto result = wasm_mvp_runtime::tickV2(static_cast<uint32_t>(timeSinceLastTickMs), inputs,
                                                  deadline, output);
     if (result != wasm_mvp_runtime::Result::Completed) {
-        LOG_ERR("Wasm3 cpptest tick failed: %s", wasm_mvp_runtime::describe(result));
+        LOG_ERR("Wasm3 plasma tick failed: %s", wasm_mvp_runtime::describe(result));
         ready_ = false;
         fill(renderer, 0);
         return;
@@ -93,8 +94,7 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
 
     if (!metricsReported_) {
         metricsReported_ = true;
-        LOG_INF("cpptest v2 first tick: cpu %u us, wall %u us", output.cpuTimeUs,
-                output.wallTimeUs);
+        LOG_INF("plasma v2 first tick: cpu %u us, wall %u us", output.cpuTimeUs, output.wallTimeUs);
     }
 
     for (size_t y = 0; y < wasm_mvp_runtime::kV2Height; ++y) {

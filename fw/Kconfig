@@ -193,22 +193,22 @@ config APP_WASM3_MVP
 	select THREAD_RUNTIME_STATS
 	help
 	  Builds the pinned Wasm3 interpreter and a trusted, embedded WebAssembly
-	  animation. The module imports only rgbx_mvp.fill(i32) and exports
-	  rgbx_tick(i32). It is selected at boot so a firmware flash provides an
-	  immediate hardware smoke test.
+	  animation. It is selected at boot so a firmware flash provides an
+	  immediate hardware smoke test of the selected prototype ABI.
 
 	  This is an interpreter integration proof, not the production extension
 	  loader. It does not execute files from the FAT partition or accept modules
 	  from the companion app.
 
 config APP_WASM3_V2_PROTOTYPE
-	bool "Run the embedded cpptest RGBX v2 prototype"
+	bool "Run the embedded RGBX v2 prototype"
 	default n
 	depends on APP_WASM3_MVP
 	help
-	  Replaces the scalar fill smoke test with the memoryless cpptest effect.
-	  This remains an embedded firmware demonstration, not the production RGBX
-	  package loader or phone deployment path.
+	  Replaces the scalar fill smoke test with the memoryless RGBX v2 effect.
+	  The current embedded module is the registry-pinned plasma port. This
+	  remains a firmware demonstration, not the production RGBX package loader
+	  or phone deployment path.
 
 config APP_WASM3_MVP_HEAP_SIZE
 	int "Fixed Wasm3 arena size (bytes)"
@@ -221,16 +221,18 @@ config APP_WASM3_MVP_HEAP_SIZE
 
 config APP_WASM3_MVP_VALUE_STACK_SIZE
 	int "Wasm3 value stack size (bytes)"
+	default 2048 if APP_WASM3_V2_PROTOTYPE
 	default 1024
 	range 512 4096
 	depends on APP_WASM3_MVP
 	help
-	  Runtime WebAssembly value stack. This is separate from the Zephyr pattern
-	  controller thread stack.
+	  Runtime WebAssembly value stack. The RGBX v2 palette-span call uses 2 KiB
+	  for its eleven scalar arguments and bounded compiler output. This is
+	  separate from the Zephyr sandbox and pattern-controller thread stacks.
 
 config APP_WASM3_MVP_MODULE_MAX_SIZE
 	int "Maximum embedded Wasm module size (bytes)"
-	default 1408 if APP_WASM3_V2_PROTOTYPE
+	default 2048 if APP_WASM3_V2_PROTOTYPE
 	default 256
 	range 128 4096
 	depends on APP_WASM3_MVP

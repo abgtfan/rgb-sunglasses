@@ -24,6 +24,8 @@ using extension_host::TickVerdict;
 
 constexpr char kTickExport[] = "rgbx_tick";
 constexpr uint32_t kMaxFunctions = 8;
+// Plasma's bounded eight-pixel span needs 18 numeric locals. Keep a
+// measured ceiling above it without admitting unbounded compiler output.
 constexpr uint16_t kMaxLocalsPerFunction = 32;
 constexpr int kPollMs = MAX(1, MIN(CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS, 10));
 #if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
@@ -35,6 +37,7 @@ constexpr uint32_t kMaxFillCallsPerTick = 1;
 constexpr char kV2ImportModule[] = "rgbx_v2";
 constexpr char kV2ParamU32Import[] = "param_u32";
 constexpr char kV2SetSpan8Import[] = "set_span8";
+constexpr char kV2SetLumaSpan8Import[] = "set_luma_span8";
 constexpr char kV2InitExport[] = "rgbx_init";
 constexpr uint32_t kMaxV2Globals = 8;
 constexpr uint32_t kMaxV2ParamCallsPerTick = 16;
@@ -47,6 +50,12 @@ enum class RuntimeProfile : uint8_t {
     Mvp,
 #endif
     V2,
+};
+
+enum class V2SpanEncoding : uint8_t {
+    None,
+    Rgb24,
+    PaletteLuma,
 };
 #endif
 
@@ -73,6 +82,17 @@ enum class RequestKind : uint32_t {
 #endif
 };
 
+enum class TrapReason : uint32_t {
+    None,
+    DivideByZero,
+    IntegerOverflow,
+    IntegerConversion,
+    Abort,
+    Unreachable,
+    StackOverflow,
+    Other,
+};
+
 struct SharedMailbox {
     uint8_t module[CONFIG_APP_WASM3_MVP_MODULE_MAX_SIZE];
     size_t moduleSize;
@@ -85,9 +105,11 @@ struct SharedMailbox {
     uint32_t fillCallCount;
 #endif
     SharedStatus status;
+    TrapReason trapReason;
     RequestKind requestKind;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
     RuntimeProfile profile;
+    V2SpanEncoding spanEncoding;
     uint32_t params[kV2ParameterCount];
     uint32_t pixels[kV2PixelCount];
     uint32_t paramCallCount;
@@ -240,6 +262,85 @@ Result resultFromSharedStatus(SharedStatus status) {
     }
 }
 
+const char* describeSharedStatus(SharedStatus status) {
+    switch (status) {
+        case SharedStatus::Empty:
+            return "empty";
+        case SharedStatus::Ready:
+            return "ready";
+        case SharedStatus::EnvironmentAllocationFailed:
+            return "environment allocation";
+        case SharedStatus::RuntimeAllocationFailed:
+            return "runtime allocation";
+        case SharedStatus::ParseFailed:
+            return "parse";
+        case SharedStatus::PolicyRejected:
+            return "policy";
+        case SharedStatus::LoadFailed:
+            return "load";
+        case SharedStatus::LinkFailed:
+            return "link";
+        case SharedStatus::CompileFailed:
+            return "compile";
+        case SharedStatus::ExportLookupFailed:
+            return "export lookup";
+        case SharedStatus::TickCompleted:
+            return "tick completed";
+        case SharedStatus::TickTrapped:
+            return "tick trap";
+        case SharedStatus::HostImportRejected:
+            return "host import";
+    }
+    return "unknown";
+}
+
+TrapReason trapReasonFromResult(M3Result result) {
+    if (result == m3Err_none) {
+        return TrapReason::None;
+    }
+    if (result == m3Err_trapDivisionByZero) {
+        return TrapReason::DivideByZero;
+    }
+    if (result == m3Err_trapIntegerOverflow) {
+        return TrapReason::IntegerOverflow;
+    }
+    if (result == m3Err_trapIntegerConversion) {
+        return TrapReason::IntegerConversion;
+    }
+    if (result == m3Err_trapAbort) {
+        return TrapReason::Abort;
+    }
+    if (result == m3Err_trapUnreachable) {
+        return TrapReason::Unreachable;
+    }
+    if (result == m3Err_trapStackOverflow) {
+        return TrapReason::StackOverflow;
+    }
+    return TrapReason::Other;
+}
+
+const char* describeTrapReason(TrapReason reason) {
+    switch (reason) {
+        case TrapReason::None:
+            return "none";
+        case TrapReason::DivideByZero:
+            return "divide by zero";
+        case TrapReason::IntegerOverflow:
+            return "integer overflow";
+        case TrapReason::IntegerConversion:
+            return "integer conversion";
+        case TrapReason::Abort:
+            return "abort";
+        case TrapReason::Unreachable:
+            return "unreachable";
+        case TrapReason::StackOverflow:
+            return "stack overflow";
+        case TrapReason::Other:
+            return "other";
+    }
+    return "unknown";
+}
+
 bool modulePolicyAllows(IM3Module module) {
     if (module->numFunctions > kMaxFunctions || module->startFunction >= 0 || module->hasTable ||
         module->memoryDeclared || module->memoryImported || module->numDataSegments != 0 ||
@@ -254,7 +355,7 @@ bool modulePolicyAllows(IM3Module module) {
         }
 
         bool foundParamU32 = false;
-        bool foundSetSpan8 = false;
+        V2SpanEncoding spanEncoding = V2SpanEncoding::None;
         for (uint32_t i = 0; i < module->numFuncImports; ++i) {
             const M3ImportInfo& import = module->functions[i].import;
             if (import.moduleUtf8 == nullptr || import.fieldUtf8 == nullptr ||
@@ -263,13 +364,21 @@ bool modulePolicyAllows(IM3Module module) {
             }
             if (std::strcmp(import.fieldUtf8, kV2ParamU32Import) == 0 && !foundParamU32) {
                 foundParamU32 = true;
-            } else if (std::strcmp(import.fieldUtf8, kV2SetSpan8Import) == 0 && !foundSetSpan8) {
-                foundSetSpan8 = true;
+            } else if (std::strcmp(import.fieldUtf8, kV2SetSpan8Import) == 0 &&
+                       spanEncoding == V2SpanEncoding::None) {
+                spanEncoding = V2SpanEncoding::Rgb24;
+            } else if (std::strcmp(import.fieldUtf8, kV2SetLumaSpan8Import) == 0 &&
+                       spanEncoding == V2SpanEncoding::None) {
+                spanEncoding = V2SpanEncoding::PaletteLuma;
             } else {
                 return false;
             }
         }
-        return foundParamU32 && foundSetSpan8;
+        if (!foundParamU32 || spanEncoding == V2SpanEncoding::None) {
+            return false;
+        }
+        sShared.spanEncoding = spanEncoding;
+        return true;
     }
 #endif
 
@@ -385,7 +494,8 @@ const void* setSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint64_t*
 
     auto* shared = static_cast<SharedMailbox*>(const_cast<void*>(_ctx->userdata));
     if (shared == nullptr || shared->profile != RuntimeProfile::V2 ||
-        shared->requestGeneration == 0 || shared->setSpanCallCount >= kV2SpanCallsPerTick ||
+        shared->spanEncoding != V2SpanEncoding::Rgb24 || shared->requestGeneration == 0 ||
+        shared->setSpanCallCount >= kV2SpanCallsPerTick ||
         firstPixel != shared->setSpanCallCount * kV2PixelsPerSpan) {
         if (shared != nullptr) {
             shared->status = SharedStatus::HostImportRejected;
@@ -397,6 +507,61 @@ const void* setSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint64_t*
                                                color4, color5, color6, color7};
     for (size_t i = 0; i < kV2PixelsPerSpan; ++i) {
         shared->pixels[firstPixel + i] = colors[i] & 0x00ffffffu;
+    }
+    ++shared->setSpanCallCount;
+    m3ApiSuccess();
+}
+
+const void* setLumaSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint64_t* stack,
+                             void* memory) {
+    uint64_t* _sp = stack;
+    void* _mem = memory;
+    IM3ImportContext _ctx = context;
+    m3ApiGetArg(uint32_t, firstPixel);
+    m3ApiGetArg(uint32_t, foreground);
+    m3ApiGetArg(uint32_t, background);
+    m3ApiGetArg(uint32_t, luma0);
+    m3ApiGetArg(uint32_t, luma1);
+    m3ApiGetArg(uint32_t, luma2);
+    m3ApiGetArg(uint32_t, luma3);
+    m3ApiGetArg(uint32_t, luma4);
+    m3ApiGetArg(uint32_t, luma5);
+    m3ApiGetArg(uint32_t, luma6);
+    m3ApiGetArg(uint32_t, luma7);
+    (void)runtime;
+    (void)_mem;
+
+    auto* shared = static_cast<SharedMailbox*>(const_cast<void*>(_ctx->userdata));
+    const uint32_t lumas[kV2PixelsPerSpan] = {luma0, luma1, luma2, luma3,
+                                              luma4, luma5, luma6, luma7};
+    bool invalidLuma = false;
+    for (uint32_t luma : lumas) {
+        invalidLuma = invalidLuma || luma > 255u;
+    }
+    if (shared == nullptr || shared->profile != RuntimeProfile::V2 ||
+        shared->spanEncoding != V2SpanEncoding::PaletteLuma || shared->requestGeneration == 0 ||
+        shared->setSpanCallCount >= kV2SpanCallsPerTick ||
+        firstPixel != shared->setSpanCallCount * kV2PixelsPerSpan || invalidLuma) {
+        if (shared != nullptr) {
+            shared->status = SharedStatus::HostImportRejected;
+        }
+        return m3Err_trapAbort;
+    }
+
+    foreground &= 0x00ffffffu;
+    background &= 0x00ffffffu;
+    const int32_t red0 = static_cast<int32_t>(background >> 16u);
+    const int32_t green0 = static_cast<int32_t>((background >> 8u) & 0xffu);
+    const int32_t blue0 = static_cast<int32_t>(background & 0xffu);
+    const int32_t redDelta = static_cast<int32_t>(foreground >> 16u) - red0;
+    const int32_t greenDelta = static_cast<int32_t>((foreground >> 8u) & 0xffu) - green0;
+    const int32_t blueDelta = static_cast<int32_t>(foreground & 0xffu) - blue0;
+    for (size_t i = 0; i < kV2PixelsPerSpan; ++i) {
+        const int32_t amount = static_cast<int32_t>(lumas[i]);
+        const uint32_t red = static_cast<uint32_t>(red0 + redDelta * amount / 255);
+        const uint32_t green = static_cast<uint32_t>(green0 + greenDelta * amount / 255);
+        const uint32_t blue = static_cast<uint32_t>(blue0 + blueDelta * amount / 255);
+        shared->pixels[firstPixel + i] = (red << 16u) | (green << 8u) | blue;
     }
     ++shared->setSpanCallCount;
     m3ApiSuccess();
@@ -431,7 +596,7 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
     }
 
     // Inspect before m3_LoadModule(), which may execute a start function. The
-    // embedded-only profile has one exact import and no memory, table, data,
+    // embedded-only profile has an exact import set and no memory, table, data,
     // element, or implicit-start surface.
     if (!modulePolicyAllows(module)) {
         shared->status = SharedStatus::PolicyRejected;
@@ -450,9 +615,12 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
     if (shared->profile == RuntimeProfile::V2) {
         result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2ParamU32Import, "i(i)",
                                       paramU32Host, shared);
-        if (result == m3Err_none) {
+        if (result == m3Err_none && shared->spanEncoding == V2SpanEncoding::Rgb24) {
             result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2SetSpan8Import,
                                           "v(iiiiiiiii)", setSpan8Host, shared);
+        } else if (result == m3Err_none && shared->spanEncoding == V2SpanEncoding::PaletteLuma) {
+            result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2SetLumaSpan8Import,
+                                          "v(iiiiiiiiiii)", setLumaSpan8Host, shared);
         }
 #if defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
     } else {
@@ -531,6 +699,7 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
         shared->pendingColor = 0;
 #endif
         shared->status = SharedStatus::Empty;
+        shared->trapReason = TrapReason::None;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
         if (shared->profile == RuntimeProfile::V2) {
             std::memset(shared->pixels, 0, sizeof(shared->pixels));
@@ -540,6 +709,7 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
 #endif
 
         result = m3_CallV(tickFunction, shared->requestElapsedMs);
+        shared->trapReason = trapReasonFromResult(result);
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
         if (shared->profile == RuntimeProfile::V2 && result == m3Err_none &&
             shared->setSpanCallCount == kV2SpanCallsPerTick) {
@@ -624,8 +794,11 @@ Result startLocked(const uint8_t* module, size_t moduleSize, k_timepoint_t deadl
         result = resultFromSharedStatus(sShared.status);
     }
     if (result != Result::Completed || sShared.status != SharedStatus::Ready) {
-        LOG_ERR("Wasm sandbox admission failed: %s (cpu %u us, wall %u us)", describe(result),
-                k_cyc_to_us_near32(cpuCycles), k_cyc_to_us_near32(wallCycles));
+        LOG_ERR("Wasm sandbox admission failed at %s: %s (cpu %u us, wall %u us, arena %zu / %u B)",
+                describeSharedStatus(sShared.status), describe(result),
+                k_cyc_to_us_near32(cpuCycles), k_cyc_to_us_near32(wallCycles),
+                m3_GetFixedHeapHighWater(),
+                static_cast<unsigned int>(CONFIG_APP_WASM3_MVP_HEAP_SIZE));
         stopLocked();
         return result;
     }
@@ -753,8 +926,9 @@ Result tickV2(uint32_t dtMs, const V2TickInputs& inputs, k_timepoint_t deadline,
     if (result == Result::Completed) {
         result = Result::Trap;
     }
-    LOG_ERR("Wasm v2 sandbox tick failed: %s (cpu %u us, wall %u us)", describe(result),
-            k_cyc_to_us_near32(cpuCycles), k_cyc_to_us_near32(wallCycles));
+    LOG_ERR("Wasm v2 sandbox tick failed: %s, trap %s (cpu %u us, wall %u us)", describe(result),
+            describeTrapReason(sShared.trapReason), k_cyc_to_us_near32(cpuCycles),
+            k_cyc_to_us_near32(wallCycles));
     stopLocked();
     return result;
 }
