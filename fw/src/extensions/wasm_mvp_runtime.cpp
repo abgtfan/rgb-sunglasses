@@ -43,6 +43,7 @@ constexpr char kV2SetSpan8Import[] = "set_span8";
 constexpr char kV2SetLumaSpan8Import[] = "set_luma_span8";
 constexpr char kV2InitExport[] = "rgbx_init";
 constexpr uint32_t kMaxV2Globals = 8;
+constexpr uint32_t kStatefulPageSize = 16u * 1024u;
 constexpr uint32_t kMaxV2ParamCallsPerTick = 16;
 constexpr uint32_t kMaxV2InputCallsPerTick = 64;
 constexpr uint32_t kV2PixelsPerSpan = 8;
@@ -117,6 +118,7 @@ struct SharedMailbox {
     bool inputImported;
     bool goodMomentImported;
     bool debugImported;
+    bool statefulModule;
     uint32_t params[kV2ParameterCount];
     char paramStrings[kV2StringParameterCount][kV2StringParameterSize];
     int32_t accelMilli[kV2ImuAxisCount];
@@ -362,8 +364,22 @@ const char* describeTrapReason(TrapReason reason) {
 
 bool modulePolicyAllows(IM3Module module) {
     if (module->numFunctions > kMaxFunctions || module->startFunction >= 0 || module->hasTable ||
-        module->memoryDeclared || module->memoryImported || module->numDataSegments != 0 ||
-        module->numElementSegments != 0) {
+        module->memoryImported || module->numElementSegments != 0) {
+        return false;
+    }
+
+    bool statefulModule = false;
+    if (module->memoryDeclared) {
+#if defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
+        if (module->memoryInfo.initPages != 1 || module->memoryInfo.maxPages != 1 ||
+            module->memoryInfo.pageSize != kStatefulPageSize || module->numDataSegments != 0) {
+            return false;
+        }
+        statefulModule = true;
+#else
+        return false;
+#endif
+    } else if (module->numDataSegments != 0) {
         return false;
     }
 
@@ -411,6 +427,7 @@ bool modulePolicyAllows(IM3Module module) {
         sShared.inputImported = foundInputU32;
         sShared.goodMomentImported = foundGoodMoment;
         sShared.debugImported = foundDebugU32;
+        sShared.statefulModule = statefulModule;
         return true;
     }
 #endif
@@ -430,7 +447,13 @@ bool modulePolicyAllows(IM3Module module) {
 
 bool compiledModulePolicyAllows(IM3Module module) {
     for (uint32_t i = module->numFuncImports; i < module->numFunctions; ++i) {
-        if (module->functions[i].numLocals > kMaxLocalsPerFunction) {
+        uint16_t maxLocals = kMaxLocalsPerFunction;
+#if defined(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
+        if (sShared.statefulModule) {
+            maxLocals = 48;
+        }
+#endif
+        if (module->functions[i].numLocals > maxLocals) {
             return false;
         }
     }

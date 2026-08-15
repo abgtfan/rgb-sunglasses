@@ -6,32 +6,42 @@ migration targets.
 
 ## Current score
 
-- Behaviorally ported to the RGBX v2 prototype: **4 of 4 (100%)**.
+- Original LLEXT effects behaviorally ported to RGBX v2: **4 of 4 (100%)**.
+- Complex pure-guest stateful proofs: **1 of 2** (`Fluid` complete,
+  `Metaballs` next).
 - Production-loadable RGBX packages: **0 of 4**.
 - Shipped community effects behaviorally ported: **2 of 2 (100%)**.
 
-All four known effects now have behaviorally complete memoryless ports.
-`cpptest` remains the hardware-verified focused fixture, while the proto0
-firmware candidate still embeds `plasma`. The firmware has one
+All four original effects have behaviorally complete memoryless ports. The
+proto0 candidate now embeds `Fluid`, an older emulator effect, as the first
+stateful complex guest. Its WCSPH simulation, accelerometer gravity, four-band
+onset and impulse policy, collisions, density splat, palette construction, and
+frame emission all execute as Wasm bytecode. The host supplies bounded scalar
+snapshots and accepts the same ordered native-RGB spans used by the memoryless
+profile. There is no native Fluid accelerator and no packed framebuffer.
+
+`cpptest` remains the hardware-verified focused fixture. The firmware has one
 `APP_EXTENSION_RUNTIME` choice; proto0 selects Wasm3, so its generated
 configuration, compile commands, and ELF omit LLEXT, the native extension host,
 and the MCUmgr filesystem extension-upload surface. The legacy implementation
 remains available only behind the mutually exclusive LLEXT comparison choice
 until the production package path replaces it completely.
 
-The pristine proto0 build uses 767,808 of 900,608 flash bytes. Zephyr's RAM
-footprint report attributes 332,064 bytes to the image. The RGBX v2
+The proto0 sysbuild uses 830,528 of 900,608 application flash bytes. Zephyr's
+RAM footprint report attributes 369,056 bytes to the application image. The RGBX v2
 framebuffer remains 480 native `uint32_t` pixels; it is not packed to 24 bits.
-The palette-luma span import writes directly into that native framebuffer, so
-there is no packed-pixel decode in the render path.
+Both span imports write directly into that native framebuffer, so there is no
+packed-pixel decode in the render path.
 
-The focused QEMU suite passes 18 of 18 cases. Representative ticks take 27.20
+The focused QEMU suite passes 20 of 20 cases. Representative memoryless ticks take 27.20
 to 30.11 ms for `demo_wave`, 35.79 ms for `hello`, and 31.82 to 31.94 ms for
-`plasma` against the unchanged 50 ms CPU cap. The suite also proves guest trap
-and infinite-loop containment followed by a fresh successful `hello` run, plus
-1,000 reset and recreate cycles without arena drift. The latest hardware
-deployment remains the earlier cpptest image; this candidate has been built but
-not flashed.
+`plasma`. The eight-particle Fluid profile measures 41.27 ms for its first
+frame and 40.83 ms for an IMU-tilted, beat-reactive frame against the unchanged
+50 ms CPU cap. Its peak Wasm3 arena use is 40,824 of 49,152 bytes. The suite
+also proves the fixed-memory admission rule, deterministic restart, guest trap
+and infinite-loop containment followed by recovery, and 1,000 reset and
+recreate cycles without arena drift. The latest hardware deployment remains
+the earlier cpptest image; this candidate has been built but not flashed.
 
 ## Effect inventory
 
@@ -42,13 +52,20 @@ not flashed.
 | `demo_wave` | Registry-shipped community effect | Behaviorally ported from registry revision `9a0517a3d6236ba35d180f5a99da30b263b519e9`. Its 1,951-byte memoryless guest uses fixed-point sine, bounded audio and beat snapshots, ordered spans, and explicit good-moment signaling. | Reproducible phone compiler lowering, RGBX packaging, production package-loader integration, and proto0 hardware verification. |
 | `hello` | In-repo development and sandbox recovery fixture | Behaviorally ported as a 1,461-byte memoryless guest. It covers strings, buttons, IMU, audio, beats, parameters, good-moment signaling, and bounded numeric diagnostics. Legacy Crash and Hang parameters are inert; a test-only guest proves trap and timeout recovery. | Reproducible phone compiler lowering, RGBX packaging, production package-loader integration, and proto0 hardware verification. |
 
+## Complex guest proofs
+
+| Effect | Source | Pure-guest status | Remaining work |
+| --- | --- | --- | --- |
+| `Fluid` | Older emulator effect | Complete MVP. The deterministic 6,063-byte module uses one fixed 16 KiB custom-page memory and f32 WCSPH. Eight particles is the default and ten is the hard guest maximum. `fw/scripts/build-fluid-v3-module.mjs` regenerates the embedded module from `fluid_v3.c` with LLVM 18 and records its SHA-256. | Flash and visually profile proto0, then turn the source and build recipe into a phone-compiler fixture and production RGBX package. |
+| `Metaballs` | Older emulator effect | Not started on the stateful profile. | Port after Fluid hardware verification, using the same pure-guest and native-framebuffer constraints. |
+
 `fw/sdk/tests/consumer/mathtest.c` is not a user-visible effect and is not part
 of the four-effect denominator. Its symbol and toolchain coverage still needs a
 WebAssembly replacement before the old SDK and LLEXT tooling are removed.
 
-## First port contract
+## RGBX v2 prototype contracts
 
-The focused prototype accepts a deliberately small, memoryless profile:
+The base profile is deliberately small and memoryless:
 
 - required exports: `rgbx_init()` and `rgbx_tick(dt_ms)`;
 - required imports: `rgbx_v2.param_u32(id)` plus exactly one drawing primitive,
@@ -58,7 +75,7 @@ The focused prototype accepts a deliberately small, memoryless profile:
 - optional allowlisted imports: `rgbx_v2.input_u32(kind, index)`,
   `rgbx_v2.set_good_moment(value)`, and `rgbx_v2.debug_u32(tag, value)`, with
   duplicate or unknown imports rejected;
-- scalar input snapshots expose 32 audio-band Q16 values, 20 audio-display Q16
+- scalar input snapshots expose four audio-band Q16 values, 20 audio-display Q16
   values, a beat mask, a button mask, three-axis accelerometer and gyroscope
   milli-units, and the length or byte sum of four bounded 31-byte strings;
 - each tick permits at most 16 parameter reads, 64 input reads, one
@@ -75,6 +92,18 @@ The focused prototype accepts a deliberately small, memoryless profile:
 - a separate 250 ms activation compilation budget and the unchanged 50 ms
   steady-state tick CPU budget.
 
+The stateful complex-guest prototype keeps the same import, framebuffer,
+commit, timeout, MPU, and recovery boundaries, with these explicit deltas:
+
+- exactly one guest-declared linear memory with minimum and maximum both one
+  custom 16 KiB page; the maximum makes memory growth impossible;
+- no table, start function, data segment, or element segment;
+- f32 instructions enabled for guest simulation;
+- an 8 KiB module cap, 49,152-byte fixed Wasm3 arena, 4 KiB value stack, and
+  at most 48 locals per function;
+- a 400 ms one-time activation compilation budget, while every frame retains
+  the 50 ms CPU budget and 500 ms wall backstop.
+
 The eight-pixel primitive is a measured requirement, not an aesthetic choice.
 A faithful port using 480 `set_pixel` crossings exceeded the 50 ms QEMU tick
 budget at about 55 ms. Replacing those with 60 spans but leaving interpreted
@@ -82,6 +111,14 @@ helper calls remained too close to the cap. The final plasma guest uses
 branchless fixed-point rounding, a one-multiply second-order sine recurrence,
 and palette-luma spans. It measures about 31.8 ms without floats, packed pixels,
 or a 64 KiB WebAssembly memory page.
+
+Fluid initially spent about 81 ms at only eight particles because it repeated
+color interpolation and division for all 480 pixels. The guest now constructs
+a 16-entry palette once per frame and maps its guest-owned density field to
+that palette before making the same 60 native-RGB span calls. With the optimized
+guest, eight particles take about 41.3 ms, ten take about 49.3 ms, and sixteen
+take about 70.3 ms in QEMU. The MVP therefore defaults to eight and caps at ten
+instead of weakening the sandbox budget or moving simulation to the host.
 
 ## What counts as complete
 
@@ -104,10 +141,12 @@ A production migration additionally requires:
 
 ## Recommended order
 
-1. Turn all four checked guest sources into deterministic phone-compiler
+1. Flash and visually verify the pure-guest Fluid profile on proto0, then port
+   Metaballs through the same stateful boundary.
+2. Turn all checked guest sources into deterministic phone-compiler
    fixtures and load staged RGBX packages through the production candidate
    path.
-2. Connect phone-to-firmware package deployment and activation, then collect
+3. Connect phone-to-firmware package deployment and activation, then collect
    proto0 CPU, visual, stack, flash, and RAM evidence for each effect.
-3. Replace the remaining `mathtest` toolchain coverage with a Wasm fixture.
-4. Delete the inactive LLEXT implementation and its remaining tooling.
+4. Replace the remaining `mathtest` toolchain coverage with a Wasm fixture.
+5. Delete the inactive LLEXT implementation and its remaining tooling.

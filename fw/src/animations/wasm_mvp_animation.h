@@ -5,11 +5,16 @@
 #include <cstddef>
 #include <cstdint>
 
+class AnimationAudioSource;
+class AnimationImuSource;
+
 class WasmMvpAnimation : public BaseAnimationTemplate<WasmMvpAnimation, Animation::WasmMvp> {
    public:
     void init() override;
     void setActive(bool active) override;
     void tick(AnimationRenderer& renderer, size_t timeSinceLastTickMs) override;
+    void setAudioSource(AnimationAudioSource* source);
+    void setImuSource(AnimationImuSource* source);
 
    private:
     void fill(AnimationRenderer& renderer, uint32_t color);
@@ -18,4 +23,9 @@ class WasmMvpAnimation : public BaseAnimationTemplate<WasmMvpAnimation, Animatio
     bool activationPending_ = false;
     bool ready_ = false;
     bool metricsReported_ = false;
+    AnimationAudioSource* audioSource_ = nullptr;
+    AnimationImuSource* imuSource_ = nullptr;
 };
+
+void wasm_mvp_animation_bind_default_sound_dependencies();
+void wasm_mvp_animation_bind_default_imu_dependencies();

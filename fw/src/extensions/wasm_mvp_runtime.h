@@ -85,7 +85,7 @@ Result tick(uint32_t elapsedMs, k_timepoint_t deadline, TickOutput& output);
 #endif
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
-/** Admit a memoryless RGBX v2 module with bounded scalar and drawing imports. */
+/** Admit a bounded RGBX v2 module with scalar inputs and native-framebuffer spans. */
 Result startV2(const uint8_t* module, size_t moduleSize, k_timepoint_t deadline);
 
 /** Execute one RGBX v2 tick and atomically commit one complete 40 by 12 frame. */

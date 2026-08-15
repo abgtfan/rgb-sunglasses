@@ -15,6 +15,10 @@
 #include <animations/pulse_animation.h>
 #endif
 
+#if defined(CONFIG_APP_WASM3_MVP)
+#include <animations/wasm_mvp_animation.h>
+#endif
+
 namespace {
 /* Band 0 (bass) drives random-on-beat color changes. The G byte of the color
  * value is reserved and could select the band in a follow-up without a wire
@@ -110,6 +114,12 @@ void beat_animation_bind_default_sound_dependencies() {
 #if defined(CONFIG_ANIMATION_FFT_BARS)
 void fft_bars_animation_bind_default_sound_dependencies() {
     FftBarsAnimation::getInstance()->setAudioSource(sSoundSource);
+}
+#endif
+
+#if defined(CONFIG_APP_WASM3_MVP)
+void wasm_mvp_animation_bind_default_sound_dependencies() {
+    WasmMvpAnimation::getInstance()->setAudioSource(&sSoundSource);
 }
 #endif
 

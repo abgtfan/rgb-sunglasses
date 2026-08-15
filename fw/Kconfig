@@ -205,15 +205,27 @@ config APP_WASM3_V2_PROTOTYPE
 	default n
 	depends on APP_WASM3_MVP
 	help
-	  Replaces the scalar fill smoke test with the memoryless RGBX v2 effect.
-	  The current embedded module is the registry-pinned plasma port. This
-	  remains a firmware demonstration, not the production RGBX package loader
-	  or phone deployment path.
+	  Replaces the scalar fill smoke test with an embedded RGBX v2 effect. The
+	  base profile uses the registry-pinned memoryless Plasma port; enabling the
+	  stateful prototype below selects pure-guest Fluid instead. This remains a
+	  firmware demonstration, not the production RGBX package loader or phone
+	  deployment path.
+
+config APP_WASM3_STATEFUL_PROTOTYPE
+	bool "Run the bounded stateful RGBX prototype profile"
+	default n
+	depends on APP_WASM3_V2_PROTOTYPE
+	help
+	  Admits one fixed 16 KiB custom-page linear memory, f32 instructions, and
+	  no memory growth. This profile is for complex pure-Wasm guests such as
+	  Fluid; simulation and rendering remain guest bytecode, while the host ABI
+	  stays limited to bounded scalar inputs and native-framebuffer spans.
 
 config APP_WASM3_MVP_HEAP_SIZE
 	int "Fixed Wasm3 arena size (bytes)"
+	default 49152 if APP_WASM3_STATEFUL_PROTOTYPE
 	default 16384
-	range 8192 32768
+	range 8192 98304
 	depends on APP_WASM3_MVP
 	help
 	  Compile-time fixed arena used only by Wasm3. The interpreter does not draw
@@ -221,6 +233,7 @@ config APP_WASM3_MVP_HEAP_SIZE
 
 config APP_WASM3_MVP_VALUE_STACK_SIZE
 	int "Wasm3 value stack size (bytes)"
+	default 4096 if APP_WASM3_STATEFUL_PROTOTYPE
 	default 2048 if APP_WASM3_V2_PROTOTYPE
 	default 1024
 	range 512 4096
@@ -232,9 +245,10 @@ config APP_WASM3_MVP_VALUE_STACK_SIZE
 
 config APP_WASM3_MVP_MODULE_MAX_SIZE
 	int "Maximum embedded Wasm module size (bytes)"
+	default 8192 if APP_WASM3_STATEFUL_PROTOTYPE
 	default 2048 if APP_WASM3_V2_PROTOTYPE
 	default 256
-	range 128 4096
+	range 128 16384
 	depends on APP_WASM3_MVP
 	help
 	  Size of the persistent module buffer inside the Wasm user-memory
@@ -268,6 +282,7 @@ config APP_WASM3_MVP_CPU_BUDGET_MS
 
 config APP_WASM3_V2_ADMISSION_CPU_BUDGET_MS
 	int "RGBX v2 one-time admission CPU budget (ms)"
+	default 400 if APP_WASM3_STATEFUL_PROTOTYPE
 	default 250
 	range 50 400
 	depends on APP_WASM3_V2_PROTOTYPE

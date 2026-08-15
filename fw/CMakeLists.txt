@@ -125,7 +125,7 @@ if(CONFIG_AUDIO)
   target_sources(app PRIVATE src/sound/animation_adapters/audio_animations_sound.cpp)
 endif()
 
-if(CONFIG_ANIMATION_TILT OR (CONFIG_APP_EXTENSION_HOST AND CONFIG_IMU))
+if(CONFIG_ANIMATION_TILT OR ((CONFIG_APP_EXTENSION_HOST OR CONFIG_APP_WASM3_MVP) AND CONFIG_IMU))
   target_sources(app PRIVATE src/imu/animation_adapters/imu_animations_imu.cpp)
 endif()
 

@@ -5,6 +5,10 @@
 #include <animations/tilt_animation.h>
 #endif
 
+#if defined(CONFIG_APP_WASM3_MVP)
+#include <animations/wasm_mvp_animation.h>
+#endif
+
 namespace {
 /* Single shared instance: only one IMU animation is active at a time,
  * so a single drain-and-cache source serves all of them without double-reads. */
@@ -36,6 +40,12 @@ ImuAnimationImuSource sImuSource;
 #if defined(CONFIG_ANIMATION_TILT)
 void tilt_animation_bind_default_imu_dependencies() {
     TiltAnimation::getInstance()->setImuSource(&sImuSource);
+}
+#endif
+
+#if defined(CONFIG_APP_WASM3_MVP)
+void wasm_mvp_animation_bind_default_imu_dependencies() {
+    WasmMvpAnimation::getInstance()->setImuSource(&sImuSource);
 }
 #endif
 

@@ -22,9 +22,15 @@ zephyr_library_include_directories(source ${CMAKE_CURRENT_SOURCE_DIR})
 # in kernel-owned application data during a future vendor update.
 zephyr_library_app_memory(rgbx_wasm3_partition)
 
-# This MVP runs one small, memoryless module. Keep Wasm3's arena and compiler
-# bounds explicit so enabling the experiment cannot consume the system heap or
-# silently inherit desktop-sized defaults.
+if(CONFIG_APP_WASM3_STATEFUL_PROTOTYPE)
+  set(RGBX_WASM3_HAS_FLOAT 1)
+else()
+  set(RGBX_WASM3_HAS_FLOAT 0)
+endif()
+
+# The prototype runs one explicitly bounded module. Keep Wasm3's arena and
+# compiler bounds explicit so enabling either profile cannot consume the system
+# heap or silently inherit desktop-sized defaults.
 zephyr_library_compile_definitions(
   d_m3CodePageAlignSize=1024
   d_m3MaxFunctionStackHeight=128
@@ -33,7 +39,7 @@ zephyr_library_compile_definitions(
   d_m3CascadedOpcodes=1
   d_m3VerboseErrorMessages=0
   d_m3FixedHeap=${CONFIG_APP_WASM3_MVP_HEAP_SIZE}
-  d_m3HasFloat=0
+  d_m3HasFloat=${RGBX_WASM3_HAS_FLOAT}
   d_m3MaxLinearMemoryPages=1
   d_m3RecordBacktraces=0
   RGBX_WASM3_ZEPHYR_PORT=1

@@ -452,6 +452,12 @@ int animation_registry_register_defaults() {
     if (ret) {
         return ret;
     }
+#if defined(CONFIG_AUDIO)
+    wasm_mvp_animation_bind_default_sound_dependencies();
+#endif
+#if defined(CONFIG_IMU)
+    wasm_mvp_animation_bind_default_imu_dependencies();
+#endif
 #endif
 
 #if defined(CONFIG_APP_EXTENSION_HOST) && defined(CONFIG_IMU)

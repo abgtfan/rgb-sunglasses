@@ -1,5 +1,6 @@
 #include <animations/cpptest_v2_module.h>
 #include <animations/demo_wave_v2_module.h>
+#include <animations/fluid_v3_module.h>
 #include <animations/hello_v2_module.h>
 #include <animations/plasma_v2_module.h>
 #include <animations/wasm_mvp_module.h>
@@ -61,6 +62,42 @@ void expectV2Frame(const wasm_mvp_runtime::V2TickOutput& output, uint32_t timeMs
 
 uint8_t colorChannel(uint32_t color, uint32_t shift) {
     return static_cast<uint8_t>((color >> shift) & 0xffu);
+}
+
+uint32_t frameHash(const wasm_mvp_runtime::V2TickOutput& output) {
+    uint32_t hash = 2166136261u;
+    for (uint32_t pixel : output.pixels) {
+        hash ^= pixel;
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+template <size_t N>
+size_t sectionPayloadOffset(const std::array<uint8_t, N>& module, uint8_t wantedId) {
+    size_t cursor = 8;
+    while (cursor < module.size()) {
+        const uint8_t id = module[cursor++];
+        uint32_t size = 0;
+        uint32_t shift = 0;
+        uint8_t byte;
+        do {
+            if (cursor >= module.size() || shift >= 32) {
+                return module.size();
+            }
+            byte = module[cursor++];
+            size |= static_cast<uint32_t>(byte & 0x7fu) << shift;
+            shift += 7;
+        } while ((byte & 0x80u) != 0);
+        if (id == wantedId) {
+            return cursor;
+        }
+        if (size > module.size() - cursor) {
+            return module.size();
+        }
+        cursor += size;
+    }
+    return module.size();
 }
 
 uint8_t plasmaLerp8(uint8_t from, uint8_t to, uint32_t amount) {
@@ -258,6 +295,7 @@ struct ConcurrentTickState {
 };
 
 wasm_mvp_runtime::V2TickOutput sV2Output;
+std::array<uint8_t, sizeof(kFluidV3Module)> sMutableFluidModule;
 
 k_timepoint_t deadline() {
     return sys_timepoint_calc(K_MSEC(CONFIG_APP_WASM3_MVP_WALL_BACKSTOP_MS));
@@ -397,6 +435,53 @@ ZTEST(wasm_mvp_runtime, test_plasma_v2_matches_registry_effect_with_bounded_math
                   wasm_mvp_runtime::Result::Completed);
     expectPlasmaFrame(sV2Output, timeMs, inputs);
 
+    wasm_mvp_runtime::stop();
+}
+
+ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_guest) {
+    wasm_mvp_runtime::V2TickInputs inputs;
+    inputs.params[0] = 33;
+    inputs.params[1] = 0x003aa3ff;
+    inputs.params[2] = 0x00a8eaff;
+    inputs.params[3] = 8;
+    inputs.params[4] = 1000;
+    inputs.params[5] = 1000;
+    inputs.params[6] = 0;
+    inputs.accelMilli[1] = 9810;
+
+    zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    const uint32_t firstHash = frameHash(sV2Output);
+    zassert_true(std::any_of(sV2Output.pixels.begin(), sV2Output.pixels.end(),
+                             [](uint32_t pixel) { return pixel != 0; }),
+                 "Fluid emitted an empty frame");
+    zassert_true(sV2Output.arenaHighWater <= CONFIG_APP_WASM3_MVP_HEAP_SIZE);
+    zassert_true(sV2Output.cpuTimeUs <= CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS * 1000u);
+    TC_PRINT("fluid v3 first tick: hash %08x, cpu %u us, wall %u us, arena %zu B\n", firstHash,
+             sV2Output.cpuTimeUs, sV2Output.wallTimeUs, sV2Output.arenaHighWater);
+
+    inputs.accelMilli[0] = -9810;
+    inputs.accelMilli[1] = 1962;
+    inputs.audioBandQ16[0] = 65535;
+    inputs.audioBeatMask = 1;
+    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    const uint32_t reactiveHash = frameHash(sV2Output);
+    zassert_not_equal(reactiveHash, firstHash, "tilt and beat did not evolve Fluid state");
+    TC_PRINT("fluid v3 reactive tick: hash %08x, cpu %u us, wall %u us\n", reactiveHash,
+             sV2Output.cpuTimeUs, sV2Output.wallTimeUs);
+    wasm_mvp_runtime::stop();
+
+    zassert_equal(wasm_mvp_runtime::startV2(kFluidV3Module, sizeof(kFluidV3Module), deadline()),
+                  wasm_mvp_runtime::Result::Completed);
+    inputs.accelMilli = {0, 9810, 0};
+    inputs.audioBandQ16 = {};
+    inputs.audioBeatMask = 0;
+    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_equal(frameHash(sV2Output), firstHash, "Fluid reset is not deterministic");
     wasm_mvp_runtime::stop();
 }
 
@@ -564,6 +649,26 @@ ZTEST(wasm_mvp_runtime, test_memory_and_table_sections_are_rejected) {
     // One funcref table with minimum one entry, also before export section.
     insertBytes(table, 38, {0x04, 0x04, 0x01, 0x70, 0x00, 0x01});
     zassert_equal(wasm_mvp_runtime::start(table.data(), table.size(), deadline()),
+                  wasm_mvp_runtime::Result::InvalidModule);
+    expectGoodActivationAndTick(0, kExpectedCyan);
+}
+
+ZTEST(wasm_mvp_runtime, test_stateful_profile_requires_one_fixed_16k_page) {
+    std::copy(std::begin(kFluidV3Module), std::end(kFluidV3Module), sMutableFluidModule.begin());
+    const size_t memory = sectionPayloadOffset(sMutableFluidModule, 5);
+    zassert_true(memory + 4 < sMutableFluidModule.size(), "fixture memory section missing");
+    zassert_equal(sMutableFluidModule[memory], 0x01, "fixture memory count changed");
+    zassert_equal(sMutableFluidModule[memory + 1], 0x09, "fixture memory flags changed");
+    zassert_equal(sMutableFluidModule[memory + 4], 0x0e, "fixture custom page size changed");
+    sMutableFluidModule[memory + 4] = 0x10;
+    zassert_equal(wasm_mvp_runtime::startV2(sMutableFluidModule.data(), sMutableFluidModule.size(),
+                                            deadline()),
+                  wasm_mvp_runtime::Result::InvalidModule);
+
+    sMutableFluidModule[memory + 4] = 0x0e;
+    sMutableFluidModule[memory + 3] = 0x02;
+    zassert_equal(wasm_mvp_runtime::startV2(sMutableFluidModule.data(), sMutableFluidModule.size(),
+                                            deadline()),
                   wasm_mvp_runtime::Result::InvalidModule);
     expectGoodActivationAndTick(0, kExpectedCyan);
 }
