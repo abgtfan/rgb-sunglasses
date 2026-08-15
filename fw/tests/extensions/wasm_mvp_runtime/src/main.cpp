@@ -443,7 +443,7 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.params[0] = 33;
     inputs.params[1] = 0x003aa3ff;
     inputs.params[2] = 0x00a8eaff;
-    inputs.params[3] = 8;
+    inputs.params[3] = 6;
     inputs.params[4] = 1000;
     inputs.params[5] = 1000;
     inputs.params[6] = 0;
@@ -468,9 +468,28 @@ ZTEST(wasm_mvp_runtime, test_fluid_v3_runs_as_a_deterministic_stateful_pure_gues
     inputs.audioBeatMask = 1;
     zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
                   wasm_mvp_runtime::Result::Completed);
+    zassert_equal(frameHash(sV2Output), firstHash, "density phase did not retain the frame");
+    TC_PRINT("fluid v3 density tick: cpu %u us, wall %u us\n", sV2Output.cpuTimeUs,
+             sV2Output.wallTimeUs);
+
+    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_equal(frameHash(sV2Output), firstHash, "first force phase did not retain the frame");
+    TC_PRINT("fluid v3 force-a tick: cpu %u us, wall %u us\n", sV2Output.cpuTimeUs,
+             sV2Output.wallTimeUs);
+
+    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
+    zassert_equal(frameHash(sV2Output), firstHash,
+                  "integration phase published an incomplete frame");
+    TC_PRINT("fluid v3 force-b tick: cpu %u us, wall %u us\n", sV2Output.cpuTimeUs,
+             sV2Output.wallTimeUs);
+
+    zassert_equal(wasm_mvp_runtime::tickV2(33, inputs, deadline(), sV2Output),
+                  wasm_mvp_runtime::Result::Completed);
     const uint32_t reactiveHash = frameHash(sV2Output);
     zassert_not_equal(reactiveHash, firstHash, "tilt and beat did not evolve Fluid state");
-    TC_PRINT("fluid v3 reactive tick: hash %08x, cpu %u us, wall %u us\n", reactiveHash,
+    TC_PRINT("fluid v3 reactive render: hash %08x, cpu %u us, wall %u us\n", reactiveHash,
              sV2Output.cpuTimeUs, sV2Output.wallTimeUs);
     wasm_mvp_runtime::stop();
 

@@ -123,7 +123,7 @@ void WasmMvpAnimation::tick(AnimationRenderer& renderer, size_t timeSinceLastTic
     inputs.params[0] = 33;
     inputs.params[1] = 0x003aa3ff;
     inputs.params[2] = 0x00a8eaff;
-    inputs.params[3] = 8;
+    inputs.params[3] = 6;
     inputs.params[4] = 1000;
     inputs.params[5] = 1000;
     inputs.params[6] = 0;

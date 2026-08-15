@@ -41,6 +41,7 @@ constexpr char kV2SetGoodMomentImport[] = "set_good_moment";
 constexpr char kV2DebugU32Import[] = "debug_u32";
 constexpr char kV2SetSpan8Import[] = "set_span8";
 constexpr char kV2SetLumaSpan8Import[] = "set_luma_span8";
+constexpr char kV2RetainFrameImport[] = "retain_frame";
 constexpr char kV2InitExport[] = "rgbx_init";
 constexpr uint32_t kMaxV2Globals = 8;
 constexpr uint32_t kStatefulPageSize = 16u * 1024u;
@@ -118,6 +119,8 @@ struct SharedMailbox {
     bool inputImported;
     bool goodMomentImported;
     bool debugImported;
+    bool retainFrameImported;
+    bool frameCommitted;
     bool statefulModule;
     uint32_t params[kV2ParameterCount];
     char paramStrings[kV2StringParameterCount][kV2StringParameterSize];
@@ -131,6 +134,7 @@ struct SharedMailbox {
     uint32_t paramCallCount;
     uint32_t inputCallCount;
     uint32_t setSpanCallCount;
+    uint32_t retainFrameCallCount;
     uint32_t goodMomentCallCount;
     uint32_t goodMoment;
     V2Diagnostic diagnostics[kV2DiagnosticCount];
@@ -385,7 +389,7 @@ bool modulePolicyAllows(IM3Module module) {
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
     if (sShared.profile == RuntimeProfile::V2) {
-        if (module->numFuncImports < 2 || module->numFuncImports > 5 ||
+        if (module->numFuncImports < 2 || module->numFuncImports > 6 ||
             module->numGlobals > kMaxV2Globals) {
             return false;
         }
@@ -394,6 +398,7 @@ bool modulePolicyAllows(IM3Module module) {
         bool foundInputU32 = false;
         bool foundGoodMoment = false;
         bool foundDebugU32 = false;
+        bool foundRetainFrame = false;
         V2SpanEncoding spanEncoding = V2SpanEncoding::None;
         for (uint32_t i = 0; i < module->numFuncImports; ++i) {
             const M3ImportInfo& import = module->functions[i].import;
@@ -416,6 +421,9 @@ bool modulePolicyAllows(IM3Module module) {
             } else if (std::strcmp(import.fieldUtf8, kV2SetLumaSpan8Import) == 0 &&
                        spanEncoding == V2SpanEncoding::None) {
                 spanEncoding = V2SpanEncoding::PaletteLuma;
+            } else if (std::strcmp(import.fieldUtf8, kV2RetainFrameImport) == 0 &&
+                       !foundRetainFrame) {
+                foundRetainFrame = true;
             } else {
                 return false;
             }
@@ -427,6 +435,7 @@ bool modulePolicyAllows(IM3Module module) {
         sShared.inputImported = foundInputU32;
         sShared.goodMomentImported = foundGoodMoment;
         sShared.debugImported = foundDebugU32;
+        sShared.retainFrameImported = foundRetainFrame;
         sShared.statefulModule = statefulModule;
         return true;
     }
@@ -675,7 +684,7 @@ const void* setSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint64_t*
     auto* shared = static_cast<SharedMailbox*>(const_cast<void*>(_ctx->userdata));
     if (shared == nullptr || shared->profile != RuntimeProfile::V2 ||
         shared->spanEncoding != V2SpanEncoding::Rgb24 || shared->requestGeneration == 0 ||
-        shared->setSpanCallCount >= kV2SpanCallsPerTick ||
+        shared->retainFrameCallCount != 0 || shared->setSpanCallCount >= kV2SpanCallsPerTick ||
         firstPixel != shared->setSpanCallCount * kV2PixelsPerSpan) {
         if (shared != nullptr) {
             shared->status = SharedStatus::HostImportRejected;
@@ -720,7 +729,7 @@ const void* setLumaSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint6
     }
     if (shared == nullptr || shared->profile != RuntimeProfile::V2 ||
         shared->spanEncoding != V2SpanEncoding::PaletteLuma || shared->requestGeneration == 0 ||
-        shared->setSpanCallCount >= kV2SpanCallsPerTick ||
+        shared->retainFrameCallCount != 0 || shared->setSpanCallCount >= kV2SpanCallsPerTick ||
         firstPixel != shared->setSpanCallCount * kV2PixelsPerSpan || invalidLuma) {
         if (shared != nullptr) {
             shared->status = SharedStatus::HostImportRejected;
@@ -744,6 +753,28 @@ const void* setLumaSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint6
         shared->pixels[firstPixel + i] = (red << 16u) | (green << 8u) | blue;
     }
     ++shared->setSpanCallCount;
+    m3ApiSuccess();
+}
+
+const void* retainFrameHost(IM3Runtime runtime, IM3ImportContext context, uint64_t* stack,
+                            void* memory) {
+    uint64_t* _sp = stack;
+    void* _mem = memory;
+    IM3ImportContext _ctx = context;
+    (void)runtime;
+    (void)_sp;
+    (void)_mem;
+
+    auto* shared = static_cast<SharedMailbox*>(const_cast<void*>(_ctx->userdata));
+    if (shared == nullptr || shared->profile != RuntimeProfile::V2 ||
+        !shared->retainFrameImported || !shared->frameCommitted || shared->requestGeneration == 0 ||
+        shared->setSpanCallCount != 0 || ++shared->retainFrameCallCount > 1) {
+        if (shared != nullptr) {
+            shared->status = SharedStatus::HostImportRejected;
+        }
+        return m3Err_trapAbort;
+    }
+
     m3ApiSuccess();
 }
 #endif
@@ -806,6 +837,10 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
         if (result == m3Err_none && shared->debugImported) {
             result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2DebugU32Import, "v(ii)",
                                           debugU32Host, shared);
+        }
+        if (result == m3Err_none && shared->retainFrameImported) {
+            result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2RetainFrameImport, "v()",
+                                          retainFrameHost, shared);
         }
         if (result == m3Err_none && shared->spanEncoding == V2SpanEncoding::Rgb24) {
             result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2SetSpan8Import,
@@ -894,10 +929,10 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
         shared->trapReason = TrapReason::None;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
         if (shared->profile == RuntimeProfile::V2) {
-            std::memset(shared->pixels, 0, sizeof(shared->pixels));
             shared->paramCallCount = 0;
             shared->inputCallCount = 0;
             shared->setSpanCallCount = 0;
+            shared->retainFrameCallCount = 0;
             shared->goodMomentCallCount = 0;
             shared->goodMoment = shared->goodMomentImported ? 0 : 1;
             shared->diagnosticCount = 0;
@@ -907,9 +942,12 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
         result = m3_CallV(tickFunction, shared->requestElapsedMs);
         shared->trapReason = trapReasonFromResult(result);
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
+        const bool frameCompleted = shared->setSpanCallCount == kV2SpanCallsPerTick;
+        const bool frameRetained = shared->retainFrameCallCount == 1;
         if (shared->profile == RuntimeProfile::V2 && result == m3Err_none &&
-            shared->setSpanCallCount == kV2SpanCallsPerTick &&
+            (frameCompleted != frameRetained) &&
             (!shared->goodMomentImported || shared->goodMomentCallCount == 1)) {
+            shared->frameCommitted = true;
             shared->completedGeneration = generation;
             shared->status = SharedStatus::TickCompleted;
 #if defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
