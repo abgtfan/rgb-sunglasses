@@ -17,4 +17,5 @@ class WasmMvpAnimation : public BaseAnimationTemplate<WasmMvpAnimation, Animatio
     uint32_t elapsedMs_ = 0;
     bool activationPending_ = false;
     bool ready_ = false;
+    bool metricsReported_ = false;
 };

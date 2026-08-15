@@ -1,3 +1,4 @@
+#include <animations/cpptest_v2_module.h>
 #include <animations/wasm_mvp_module.h>
 #include <extensions/wasm_mvp_runtime.h>
 #include <zephyr/ztest.h>
@@ -7,8 +8,6 @@
 #include <cstdint>
 #include <initializer_list>
 #include <vector>
-
-#include "cpptest_v2_module.h"
 
 namespace {
 

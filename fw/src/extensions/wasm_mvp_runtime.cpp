@@ -22,13 +22,15 @@ using extension_host::TickBudgetLimits;
 using extension_host::TickBudgetSample;
 using extension_host::TickVerdict;
 
-constexpr char kImportModule[] = "rgbx_mvp";
-constexpr char kFillImport[] = "fill";
 constexpr char kTickExport[] = "rgbx_tick";
-constexpr uint32_t kMaxFillCallsPerTick = 1;
 constexpr uint32_t kMaxFunctions = 8;
 constexpr uint16_t kMaxLocalsPerFunction = 32;
 constexpr int kPollMs = MAX(1, MIN(CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS, 10));
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
+constexpr char kImportModule[] = "rgbx_mvp";
+constexpr char kFillImport[] = "fill";
+constexpr uint32_t kMaxFillCallsPerTick = 1;
+#endif
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
 constexpr char kV2ImportModule[] = "rgbx_v2";
 constexpr char kV2ParamU32Import[] = "param_u32";
@@ -41,7 +43,9 @@ constexpr uint32_t kV2SpanCallsPerTick = kV2PixelCount / kV2PixelsPerSpan;
 static_assert(kV2PixelCount % kV2PixelsPerSpan == 0);
 
 enum class RuntimeProfile : uint8_t {
+#if defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
     Mvp,
+#endif
     V2,
 };
 #endif
@@ -75,16 +79,17 @@ struct SharedMailbox {
     uint32_t requestElapsedMs;
     uint32_t requestGeneration;
     uint32_t completedGeneration;
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
     uint32_t pendingColor;
     uint32_t committedColor;
     uint32_t fillCallCount;
+#endif
     SharedStatus status;
     RequestKind requestKind;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
     RuntimeProfile profile;
     uint32_t params[kV2ParameterCount];
-    uint32_t pendingPixels[kV2PixelCount];
-    uint32_t committedPixels[kV2PixelCount];
+    uint32_t pixels[kV2PixelCount];
     uint32_t paramCallCount;
     uint32_t setSpanCallCount;
 #endif
@@ -268,6 +273,7 @@ bool modulePolicyAllows(IM3Module module) {
     }
 #endif
 
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
     if (module->numFuncImports != 1 || module->numGlobals != 0) {
         return false;
     }
@@ -275,6 +281,9 @@ bool modulePolicyAllows(IM3Module module) {
     return import.moduleUtf8 != nullptr && import.fieldUtf8 != nullptr &&
            std::strcmp(import.moduleUtf8, kImportModule) == 0 &&
            std::strcmp(import.fieldUtf8, kFillImport) == 0;
+#else
+    return false;
+#endif
 }
 
 bool compiledModulePolicyAllows(IM3Module module) {
@@ -308,6 +317,7 @@ void stopLocked() {
 #endif
 }
 
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
 const void* fillHost(IM3Runtime runtime, IM3ImportContext context, uint64_t* stack, void* memory) {
     uint64_t* _sp = stack;
     void* _mem = memory;
@@ -331,6 +341,7 @@ const void* fillHost(IM3Runtime runtime, IM3ImportContext context, uint64_t* sta
     shared->pendingColor = color;
     m3ApiSuccess();
 }
+#endif
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
 const void* paramU32Host(IM3Runtime runtime, IM3ImportContext context, uint64_t* stack,
@@ -385,7 +396,7 @@ const void* setSpan8Host(IM3Runtime runtime, IM3ImportContext context, uint64_t*
     const uint32_t colors[kV2PixelsPerSpan] = {color0, color1, color2, color3,
                                                color4, color5, color6, color7};
     for (size_t i = 0; i < kV2PixelsPerSpan; ++i) {
-        shared->pendingPixels[firstPixel + i] = colors[i] & 0x00ffffffu;
+        shared->pixels[firstPixel + i] = colors[i] & 0x00ffffffu;
     }
     ++shared->setSpanCallCount;
     m3ApiSuccess();
@@ -443,11 +454,14 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
             result = m3_LinkRawFunctionEx(module, kV2ImportModule, kV2SetSpan8Import,
                                           "v(iiiiiiiii)", setSpan8Host, shared);
         }
-    } else
-#endif
-    {
+#if defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
+    } else {
         result = m3_LinkRawFunctionEx(module, kImportModule, kFillImport, "v(i)", fillHost, shared);
+#endif
     }
+#else
+    result = m3_LinkRawFunctionEx(module, kImportModule, kFillImport, "v(i)", fillHost, shared);
+#endif
     if (result != m3Err_none) {
         shared->status = SharedStatus::LinkFailed;
         k_sem_give(&sDoneSem);
@@ -512,12 +526,14 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
         }
 #endif
         const uint32_t generation = shared->requestGeneration;
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
         shared->fillCallCount = 0;
         shared->pendingColor = 0;
+#endif
         shared->status = SharedStatus::Empty;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
         if (shared->profile == RuntimeProfile::V2) {
-            std::memset(shared->pendingPixels, 0, sizeof(shared->pendingPixels));
+            std::memset(shared->pixels, 0, sizeof(shared->pixels));
             shared->paramCallCount = 0;
             shared->setSpanCallCount = 0;
         }
@@ -527,16 +543,18 @@ void sandboxEntry(void* p1, void* p2, void* p3) {
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
         if (shared->profile == RuntimeProfile::V2 && result == m3Err_none &&
             shared->setSpanCallCount == kV2SpanCallsPerTick) {
-            std::memcpy(shared->committedPixels, shared->pendingPixels,
-                        sizeof(shared->committedPixels));
             shared->completedGeneration = generation;
             shared->status = SharedStatus::TickCompleted;
+#if defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
         } else if (shared->profile == RuntimeProfile::Mvp && result == m3Err_none &&
                    shared->fillCallCount == 1) {
+#endif
 #else
         if (result == m3Err_none && shared->fillCallCount == 1) {
 #endif
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
             shared->committedColor = shared->pendingColor;
+#endif
             shared->completedGeneration = generation;
             shared->status = SharedStatus::TickCompleted;
         } else if (shared->status != SharedStatus::HostImportRejected) {
@@ -587,11 +605,15 @@ Result startLocked(const uint8_t* module, size_t moduleSize, k_timepoint_t deadl
     sSandboxAlive = true;
     uint32_t cpuCycles = 0;
     uint32_t wallCycles = 0;
-    uint32_t admissionCpuBudgetMs = CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS;
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
-    if (sShared.profile == RuntimeProfile::V2) {
-        admissionCpuBudgetMs = CONFIG_APP_WASM3_V2_ADMISSION_CPU_BUDGET_MS;
+    uint32_t admissionCpuBudgetMs = CONFIG_APP_WASM3_V2_ADMISSION_CPU_BUDGET_MS;
+#if defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
+    if (sShared.profile == RuntimeProfile::Mvp) {
+        admissionCpuBudgetMs = CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS;
     }
+#endif
+#else
+    uint32_t admissionCpuBudgetMs = CONFIG_APP_WASM3_MVP_CPU_BUDGET_MS;
 #endif
     const TickVerdict verdict = waitForSandbox(deadline, HandshakeAction::StartThread,
                                                admissionCpuBudgetMs, cpuCycles, wallCycles);
@@ -621,11 +643,13 @@ Result startLocked(const uint8_t* module, size_t moduleSize, k_timepoint_t deadl
 }
 }  // namespace
 
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
 Result start(const uint8_t* module, size_t moduleSize, k_timepoint_t deadline) {
     RuntimeLockGuard lock;
     stopLocked();
     return startLocked(module, moduleSize, deadline);
 }
+#endif
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
 Result startV2(const uint8_t* module, size_t moduleSize, k_timepoint_t deadline) {
@@ -636,6 +660,7 @@ Result startV2(const uint8_t* module, size_t moduleSize, k_timepoint_t deadline)
 }
 #endif
 
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
 Result tick(uint32_t elapsedMs, k_timepoint_t deadline, TickOutput& output) {
     RuntimeLockGuard lock;
     if (!sReady || !sSandboxAlive
@@ -683,6 +708,7 @@ Result tick(uint32_t elapsedMs, k_timepoint_t deadline, TickOutput& output) {
     stopLocked();
     return result;
 }
+#endif
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
 Result tickV2(uint32_t dtMs, const V2TickInputs& inputs, k_timepoint_t deadline,
@@ -700,7 +726,6 @@ Result tickV2(uint32_t dtMs, const V2TickInputs& inputs, k_timepoint_t deadline,
     sShared.requestGeneration = generation;
     sShared.completedGeneration = 0;
     std::memcpy(sShared.params, inputs.params.data(), sizeof(sShared.params));
-    std::memset(sShared.committedPixels, 0, sizeof(sShared.committedPixels));
     sShared.status = SharedStatus::Empty;
     sShared.requestKind = RequestKind::Tick;
 
@@ -717,7 +742,7 @@ Result tickV2(uint32_t dtMs, const V2TickInputs& inputs, k_timepoint_t deadline,
     }
     if (result == Result::Completed && sShared.completedGeneration == generation &&
         sShared.status == SharedStatus::TickCompleted) {
-        std::memcpy(output.pixels.data(), sShared.committedPixels, sizeof(sShared.committedPixels));
+        std::memcpy(output.pixels.data(), sShared.pixels, sizeof(sShared.pixels));
         output.goodMoment = true;
         output.arenaHighWater = m3_GetFixedHeapHighWater();
         output.cpuTimeUs = k_cyc_to_us_near32(cpuCycles);

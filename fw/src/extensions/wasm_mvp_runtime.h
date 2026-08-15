@@ -19,10 +19,12 @@ enum class Result : uint8_t {
     WallBackstopExceeded,
 };
 
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
 struct TickOutput {
     uint32_t color = 0;
     size_t arenaHighWater = 0;
 };
+#endif
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
 inline constexpr size_t kV2Width = 40;
@@ -43,11 +45,13 @@ struct V2TickOutput {
 };
 #endif
 
-/** Copy, parse, link, fully compile, and resolve one embedded module in K_USER. */
+#if !defined(CONFIG_APP_WASM3_V2_PROTOTYPE) || defined(CONFIG_APP_WASM3_MVP_COMPAT_TEST)
+/** Copy, parse, link, fully compile, and resolve one legacy MVP module in K_USER. */
 Result start(const uint8_t* module, size_t moduleSize, k_timepoint_t deadline);
 
 /** Execute one tick in K_USER and commit only its generation-matched scalar result. */
 Result tick(uint32_t elapsedMs, k_timepoint_t deadline, TickOutput& output);
+#endif
 
 #if defined(CONFIG_APP_WASM3_V2_PROTOTYPE)
 /** Admit a memoryless RGBX v2 module with bounded scalar and drawing imports. */

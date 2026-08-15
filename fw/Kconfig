@@ -158,10 +158,38 @@ config ANIMATION_PULSE
 	  configurable period (period_ms), fading 0 -> full -> 0 in a repeating
 	  triangle-wave cycle.
 
+choice APP_EXTENSION_RUNTIME
+	prompt "Active extension runtime"
+	default APP_EXTENSION_RUNTIME_NONE
+	help
+	  Selects the one extension execution model compiled into the firmware.
+	  Keeping this as a choice prevents the native LLEXT host and Wasm3 host
+	  from silently competing for flash, RAM, animation IDs, or upload paths.
+
+config APP_EXTENSION_RUNTIME_NONE
+	bool "No extension runtime"
+
+config APP_EXTENSION_RUNTIME_LLEXT
+	bool "Native LLEXT runtime"
+	depends on LLEXT && USERSPACE && FAT_FILESYSTEM_ELM
+	help
+	  Builds the legacy native extension host when the Zephyr LLEXT subsystem is
+	  enabled. File transfer and management are controlled separately by
+	  APP_EXT_FILE_TRANSFER and APP_EXT_FILE_MANAGEMENT.
+
+config APP_EXTENSION_RUNTIME_WASM3
+	bool "Wasm3 runtime"
+	depends on USERSPACE
+	help
+	  Builds the sandboxed WebAssembly extension runtime. Native LLEXT loading
+	  and its host-side management surfaces are omitted.
+
+endchoice
+
 config APP_WASM3_MVP
 	bool "Enable the built-in Wasm3 extension MVP"
-	default n
-	depends on USERSPACE
+	default y if APP_EXTENSION_RUNTIME_WASM3
+	depends on APP_EXTENSION_RUNTIME_WASM3
 	select THREAD_RUNTIME_STATS
 	help
 	  Builds the pinned Wasm3 interpreter and a trusted, embedded WebAssembly
@@ -172,6 +200,15 @@ config APP_WASM3_MVP
 	  This is an interpreter integration proof, not the production extension
 	  loader. It does not execute files from the FAT partition or accept modules
 	  from the companion app.
+
+config APP_WASM3_V2_PROTOTYPE
+	bool "Run the embedded cpptest RGBX v2 prototype"
+	default n
+	depends on APP_WASM3_MVP
+	help
+	  Replaces the scalar fill smoke test with the memoryless cpptest effect.
+	  This remains an embedded firmware demonstration, not the production RGBX
+	  package loader or phone deployment path.
 
 config APP_WASM3_MVP_HEAP_SIZE
 	int "Fixed Wasm3 arena size (bytes)"
@@ -193,6 +230,7 @@ config APP_WASM3_MVP_VALUE_STACK_SIZE
 
 config APP_WASM3_MVP_MODULE_MAX_SIZE
 	int "Maximum embedded Wasm module size (bytes)"
+	default 1408 if APP_WASM3_V2_PROTOTYPE
 	default 256
 	range 128 4096
 	depends on APP_WASM3_MVP
@@ -225,6 +263,16 @@ config APP_WASM3_MVP_CPU_BUDGET_MS
 	help
 	  Maximum CPU time consumed by the Wasm sandbox during initialization or one
 	  tick. The pattern controller measures thread runtime and aborts overruns.
+
+config APP_WASM3_V2_ADMISSION_CPU_BUDGET_MS
+	int "RGBX v2 one-time admission CPU budget (ms)"
+	default 250
+	range 50 400
+	depends on APP_WASM3_V2_PROTOTYPE
+	help
+	  Maximum CPU time for one-time parsing, full compilation, linking, export
+	  lookup, and initialization of the larger RGBX v2 prototype. Steady-state
+	  ticks retain APP_WASM3_MVP_CPU_BUDGET_MS.
 
 config APP_WASM3_MVP_WALL_BACKSTOP_MS
 	int "Wasm sandbox wall backstop per animation tick (ms)"
@@ -572,9 +620,9 @@ config APP_USB_PRODUCT_STRING
 
 config APP_EXTENSION_HOST
 	bool "Sandboxed LLEXT animation extension host"
-	depends on LLEXT && USERSPACE && FAT_FILESYSTEM_ELM
+	depends on APP_EXTENSION_RUNTIME_LLEXT && LLEXT && USERSPACE && FAT_FILESYSTEM_ELM
 	select THREAD_RUNTIME_STATS
-	default n
+	default y if APP_EXTENSION_RUNTIME_LLEXT
 	help
 	  Discovers .llext animation extensions on /NAND:/ext at boot, loads
 	  them via the llext filesystem loader, and executes their code
