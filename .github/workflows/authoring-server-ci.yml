@@ -1,0 +1,58 @@
+name: RGBScript Authoring Server CI
+
+on:
+  push:
+    paths:
+      - 'authoring-server/**'
+      - '.github/workflows/authoring-server-ci.yml'
+  pull_request:
+    paths:
+      - 'authoring-server/**'
+      - '.github/workflows/authoring-server-ci.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: authoring-server
+
+jobs:
+  test:
+    name: Format, lint, and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Verify formatting
+        run: cargo fmt --check
+
+      - name: Lint all targets
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+  linux-artifact:
+    name: Build Linux x86_64 candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build locked release binary
+        run: cargo build --locked --release
+
+      - name: Record binary digest
+        run: sha256sum target/release/rgbscript-authoring-server > rgbscript-authoring-server.sha256
+
+      - name: Upload immutable candidate inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rgbscript-authoring-server-linux-x86_64-${{ github.sha }}
+          path: |
+            authoring-server/target/release/rgbscript-authoring-server
+            authoring-server/rgbscript-authoring-server.sha256
+            authoring-server/Cargo.lock
+          retention-days: 14

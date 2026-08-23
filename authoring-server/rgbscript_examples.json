@@ -1,0 +1,20 @@
+[
+  {
+    "name": "moving_gradient",
+    "source": "red = (x * 7 + time / 8) & 255;\ngreen = (y * 23 + time / 12) & 255;\nblue = ((x + y) * 11 + time / 16) & 255;\n",
+    "wasmBytes": 788,
+    "wasmSha256": "1f615fe1a96d7350ef508921d5cd002067188a9270b2034c14acebc929b39273"
+  },
+  {
+    "name": "parameterized_split",
+    "source": "red = x < 20 ? p0 : 0;\ngreen = x >= 20 ? p1 : 0;\nblue = y == 0 ? 255 : (y == 11 ? 255 : 0);\n",
+    "wasmBytes": 832,
+    "wasmSha256": "b5b10d702049e4658f9d79a1ccfcd73fafd76ff7af83f373a5054a08a32a98f5"
+  },
+  {
+    "name": "safe_rings",
+    "source": "red = ((x - 20) * (x - 20) + (y - 6) * (y - 6) + time / 16) & 255;\ngreen = (((x - 20) * (x - 20) + (y - 6) * (y - 6)) << 2) & 255;\nblue = (255 - (((x - 20) * (x - 20) + (y - 6) * (y - 6) + time / 16) & 255)) & 255;\n",
+    "wasmBytes": 1320,
+    "wasmSha256": "4435fcb09a379f774a6c4c7295385a9843fa200fd0ec7f8ad334dc361025809f"
+  }
+]
