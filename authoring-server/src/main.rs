@@ -1,12 +1,13 @@
 use rgbscript_authoring_server::{
     AppState, ConfigError, Limits, OpenAiGenerator, parse_sha256_hex, router,
+    tls_server::{TlsServerLimits, load_tls_acceptor, serve_tls},
 };
-use std::{env, net::SocketAddr, sync::Arc};
+use std::{env, net::SocketAddr, path::Path, sync::Arc};
 
 const MAX_SECRET_FILE_BYTES: u64 = 1024;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let api_key = read_secret("OPENAI_API_KEY", "OPENAI_API_KEY_FILE")
         .map_err(|_| ConfigError::InvalidOpenAiKey)?;
     let token_digest = read_secret(
@@ -29,10 +30,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(api_key);
     let state = AppState::new(token_digest, generator, Limits::default())?;
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let tls_certificate = env::var("RGBSCRIPT_TLS_CERT_FILE").ok();
+    let tls_private_key = env::var("RGBSCRIPT_TLS_KEY_FILE").ok();
+    match select_tls_identity(bind_address, tls_certificate, tls_private_key)? {
+        Some((certificate, private_key)) => {
+            let acceptor = load_tls_acceptor(Path::new(&certificate), Path::new(&private_key))?;
+            serve_tls(
+                listener,
+                router(state),
+                acceptor,
+                TlsServerLimits::default(),
+                shutdown_signal(),
+            )
+            .await?;
+        }
+        None => {
+            axum::serve(listener, router(state))
+                .with_graceful_shutdown(shutdown_signal())
+                .await?;
+        }
+    }
     Ok(())
+}
+
+fn select_tls_identity(
+    bind_address: SocketAddr,
+    certificate: Option<String>,
+    private_key: Option<String>,
+) -> Result<Option<(String, String)>, ConfigError> {
+    match (certificate, private_key) {
+        (Some(certificate), Some(private_key)) => Ok(Some((certificate, private_key))),
+        (None, None) if bind_address.ip().is_loopback() => Ok(None),
+        _ => Err(ConfigError::TlsRequiredForNonLoopback),
+    }
 }
 
 fn read_secret(value_name: &str, file_name: &str) -> Result<String, ()> {
@@ -99,5 +129,29 @@ mod tests {
             Ok("file-secret".to_owned())
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn requires_a_complete_tls_identity_for_non_loopback() {
+        let loopback: SocketAddr = "127.0.0.1:8787".parse().unwrap();
+        let public: SocketAddr = "0.0.0.0:8443".parse().unwrap();
+        assert_eq!(select_tls_identity(loopback, None, None).unwrap(), None);
+        assert_eq!(
+            select_tls_identity(
+                public,
+                Some("cert.pem".to_owned()),
+                Some("key.pem".to_owned())
+            )
+            .unwrap(),
+            Some(("cert.pem".to_owned(), "key.pem".to_owned()))
+        );
+        assert_eq!(
+            select_tls_identity(public, None, None),
+            Err(ConfigError::TlsRequiredForNonLoopback)
+        );
+        assert_eq!(
+            select_tls_identity(loopback, Some("cert.pem".to_owned()), None),
+            Err(ConfigError::TlsRequiredForNonLoopback)
+        );
     }
 }

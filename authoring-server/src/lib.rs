@@ -1,5 +1,6 @@
 mod prompt;
 mod rgbscript;
+pub mod tls_server;
 
 use async_trait::async_trait;
 use axum::{
@@ -186,6 +187,8 @@ pub enum ConfigError {
     InvalidBindAddress,
     #[error("non-loopback bind requires RGBSCRIPT_ALLOW_NON_LOOPBACK=true")]
     NonLoopbackBindDenied,
+    #[error("non-loopback bind requires RGBSCRIPT_TLS_CERT_FILE and RGBSCRIPT_TLS_KEY_FILE")]
+    TlsRequiredForNonLoopback,
 }
 
 #[derive(Clone)]
